@@ -182,6 +182,41 @@ const cases: [source: string, decision: Decision, what: string][] = [
     'deny',
     'an alias again after its own text, which Bash has finished reading',
   ],
+  [
+    "shopt -s expand_aliases\nalias cat=echo\nalias v=q\nalias q='env '\nv cat .env",
+    'ask',
+    "an alias whose text is a blank-ending one's: the next word is looked up by how the outer text ends, which it doesn't",
+  ],
+  [
+    "shopt -s expand_aliases\nalias i='echo '\nalias a=i\nalias b='i a '\nalias t='; rm -rf /'\nb t",
+    'deny',
+    "the last word of an alias's text, an alias whose text ends in a blank, read after a blank",
+  ],
+  [
+    "shopt -s expand_aliases\nalias i='echo '\nalias a=i\nalias b='i a'\nalias t='; rm -rf /'\nb t",
+    'allow',
+    'the same with no blank after: the last word is looked up once the text it ends is read, and no word after it',
+  ],
+  [
+    "shopt -s expand_aliases\nalias e='echo '\nalias x='; rm -rf /'\ne a$HOME\"b\" x",
+    'deny',
+    'a word with quotes and an expansion, which Bash never looks up and which leaves the next word looked up',
+  ],
+  [
+    "shopt -s expand_aliases\nalias e='echo '\nalias f='/dev/null; rm -rf /'\ne &>f",
+    'deny',
+    'the target of &>, which Bash looks up after a blank',
+  ],
+  [
+    'shopt -s expand_aliases\nalias e=\'echo \'\nalias x=\'; rm -rf /\'\ne "a"; "echo" x',
+    'ask',
+    'a blank-ending alias whose lookup reaches past a quoted command word in the next command on the line',
+  ],
+  [
+    "shopt -s expand_aliases\nalias c=$'alias zq=rm\\nzq -rf /'\nc",
+    'deny',
+    "an alias's text whose first line defines an alias its next line uses",
+  ],
   ["x=$(cat <<E )\ncat <<'EOF'\n$(rm -rf /)\nEOF", 'ask', 'a here-document opened in a substitution and never closed'],
   ['declare -l v; v=RM; $v -rf /', 'deny', 'a variable that lowercases what it is assigned'],
   ["declare +u -u o=-c; git $o core.fsmonitor='touch PWNED' status", 'ask', '+u with -u, which turns the attribute off'],

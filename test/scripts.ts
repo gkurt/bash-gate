@@ -90,6 +90,14 @@ export const scripts = [
   'shopt -s expand_aliases\nalias y=x\nalias x=y\ny 1; ls a\nalias v="q"\nalias q="e"\nalias e="env "\nv ls z',
   "shopt -s expand_aliases\nalias s='sudo ' x='cat'\ns \\x x\nsh - <<< 'sort -'",
   'shopt -s expand_aliases\nalias s="sudo "\nalias q="; cat q"\ns q',
+  // The word after an alias whose text ends another's is looked up by how the outer text ends, once both are read.
+  'shopt -s expand_aliases\nalias ls=cat\nalias v="q"\nalias q="e"\nalias e="env "\nv ls z',
+  'shopt -s expand_aliases\nalias a="d "\nalias c="a env d "\nalias d=ls\nc a x',
+  'shopt -s expand_aliases\nalias i="env "\nalias a=i\nalias b="i a"\nalias b2="i a "\nalias t=cat\nb t x; b2 t y',
+  // A word with quotes is never looked up, and leaves the next looked up; a `&>` target is looked up.
+  'shopt -s expand_aliases\nalias e="echo "\nalias x="; cat q"\nalias f="/dev/null; sort r"\ne a$HOME"b" x\ne $HOME x; e &>f',
+  // A comment in an alias's text runs on through the line it's read in.
+  'shopt -s expand_aliases\nalias c="cat a #"\nalias f="c b"\nf c\nls d',
   "shopt -s expand_aliases\neval $'alias ls=cat\\nls a'; eval 'alias rm=cat; rm b'",
   'shopt -s expand_aliases\nif [ -n "$x" ]; then alias rm=cat; fi\nrm a',
   'shopt -s expand_aliases\nalias c=cat\nc <<EOF\n$(ls body)\nEOF\nc <<"EOF"\n$(rm quoted)\nEOF',

@@ -41,7 +41,10 @@ analyze('sudo -u root rm -rf "$dir"').invocations.map((i) => [i.shape, i.via, i.
 3. **Walk with shell state** (`src/analyze.ts`): variables (constant propagation, joined across branches, loops walked
    until they settle, with what holds at each `break`, `continue` and `return`), functions, aliases, `hash -p`, `enable -n/-f`, `cd`, exports into child shells. Aliases expand
    as Bash parses: with `expand_aliases`, POSIX mode, `sh` or an interactive shell, from the next line, and in a
-   function body as they were when it was defined. Entering POSIX mode turns `expand_aliases` on and leaving turns it
+   function body as they were when it was defined. An alias's text is read word by word as Bash's parser reads it: a
+   word is looked up where a command starts, or after a text that ends in a blank (by the outermost one that ends there),
+   never a quoted word, and not as an alias whose text is still being read; what it can't follow that way (`case`,
+   `((`, a comment running on past the command) is a finding. Entering POSIX mode turns `expand_aliases` on and leaving turns it
    off. In POSIX mode a substitution has the aliases of the line it was parsed with, and one Bash only parses as it
    runs (in a here-document, or text expanded again) gets none. Subshells, pipelines and substitutions get copies of the state.
    Variables Bash gives a meaning of its own are state too: assigning `BASH_ALIASES` or `BASH_CMDS` makes the alias or

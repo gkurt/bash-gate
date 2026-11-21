@@ -928,3 +928,10 @@ Confirmed and fixed:
 Rejected or left: `xxd -ps in out` reads `-s in` where xxd reads `-p`, missing the write to `out`; xxd asks already. Unconfirmed: jq 1.6's `$ ENV` with a space; `git merge -F.npmrc`.
 Costs: `git log -S.env` and the like (an unknown letter followed by text named like a secret file) ask. `git restore -p` asks. No everyday verdict moved.
 Needs a decision: none.
+
+## Differential run A: aliases against Bash 5.2, 2026-11-22, see commit
+A run of the generated tests at 30 times the default counts (`MUTATION_RUNS=3000`) failed once: `alias v=q; alias q='env '; v ls z` ran `env ls z`, where the analysis had `ls` expanded as an alias (so `alias cat=echo` and that chain read `.env` under allow). A sweep of random alias tables against real Bash (`aliasweep.ts`, kept outside the repo) then disagreed on about 375 of 3000 cases per seed. An Opus agent rebuilt the model from Bash's parse.y and the sweep, in a worktree; I re-ran both sweeps on fresh seeds (0 mismatches in 18,000 cases) and the WSL suite at high counts.
+Confirmed and fixed: Bash reads each alias's text as its own input, and whether the next word is looked up is set when a text ends: several ending at once leave it to the outermost, a fake space ends a text with no blank (one at a time), and a word that isn't expanded clears it. → `readAlias` simulates that stack (being-expanded, command position, redirections, reserved words, comments, quoted words), `Expanding` ranges have a start, and what the simulation settled isn't looked up again.
+Made a finding instead of modelled (`unknown-alias`): `case`, `for`, `select`, `function`, `coproc`, `[[`, `((` in alias text; a lookup that carries into the next command on the line; a comment in alias text that runs past the command; a multi-line alias that changes the alias table; an alias that leaves no command where one is needed.
+Costs: those shapes ask. No everyday verdict moved.
+Not verified: Bash other than 5.2.21.

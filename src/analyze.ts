@@ -217,10 +217,14 @@ interface Context {
   outer?: [number, number];
   aliases: Aliases;
   /**
-   * Aliases whose text Bash is reading, by where that text ends in `source`: a word that starts before then is in it,
-   * and isn't expanded again. Bash stops reading an alias's text at its end, so a word after it may be the alias again.
+   * Aliases whose text Bash is reading, by where that text is in `source`: a word in it isn't expanded as that alias
+   * again. Bash stops reading an alias's text at its end, so a word after it may be the alias again.
    */
   expanding: Expanding[];
+  /** Where in `source` the words were looked up as aliases already, as Bash read an alias's text: none is again. */
+  settled: number;
+  /** For an alias's text, the rest of the line it replaced a command of, which Bash reads on into. */
+  after?: string;
   nesting: string[];
   via: string[];
   depth: number;
@@ -586,6 +590,7 @@ export function analyze(source: string, environment: Environment = {}): Analysis
       source,
       aliases: snapshot(state),
       expanding: [],
+      settled: 0,
       nesting: [],
       via: [],
       depth: 0,
@@ -1012,11 +1017,22 @@ class Walker {
     }
     // An alias's text leaves out a here-document's body, which is after the command.
     if (!first && unclosed(script)) this.finding(ctx, 'parse-error', 'A here-document is never closed', this.span(ctx, 0, 0));
-    let unit = first ? { aliases: first, expanding: ctx.expanding } : undefined;
+    let unit = first ? { aliases: first, expanding: ctx.expanding, settled: ctx.settled } : undefined;
     let previous: number | undefined;
     for (const statement of script.commands) {
-      if (!unit || (!whole && previous !== undefined && newLine(ctx.source.slice(previous, statement.pos))))
-        unit = { aliases: snapshot(state, ctx.late), expanding: [] };
+      if (!unit || (!whole && previous !== undefined && newLine(ctx.source.slice(previous, statement.pos)))) {
+        const aliases = snapshot(state, ctx.late);
+        // A line of an alias's text was read word by word with the aliases of the line it's in: Bash reads it after the
+        // lines before have run, which may change them. An alias Bash is still reading isn't expanded again on its
+        // next line.
+        let settled = unit !== undefined && first !== undefined && statement.pos < unit.settled;
+        if (settled && !sameAliases(aliases, unit!.aliases)) {
+          const span = this.span(ctx, statement.pos, statement.end);
+          this.finding(ctx, 'unknown-alias', "A line of an alias's text changes the aliases its next lines are read with", span);
+          settled = false;
+        }
+        unit = { aliases: settled ? unit!.aliases : aliases, expanding: first ? ctx.expanding : [], settled: settled ? unit!.settled : 0 };
+      }
       this.between(state, ctx);
       const shell = statement.background ? clone(state) : state;
       this.node(statement.command, shell, { ...ctx, ...unit, ...(statement.background ? { concurrent: true } : {}) });
@@ -1248,7 +1264,7 @@ class Walker {
         const alias = bare ? table.get(name) : undefined;
         const span = this.at(ctx, state, node).span;
         if (bare && unknown && !alias) this.finding(ctx, 'unknown-alias', `\`${name}\` may be an alias defined at run time`, span);
-        if (!alias || active(ctx, node.name.pos).includes(name)) return define(state, name);
+        if (!alias || node.name.pos < ctx.settled || active(ctx, node.name.pos).includes(name)) return define(state, name);
         const renamed = alias.value?.replace(/[ \t]+$/, '');
         if (renamed === undefined || !/^[\w.:+@%^,/-]+$/.test(renamed)) {
           this.finding(ctx, 'unknown-alias', `\`${name}\` is an alias, which makes this definition something else`, span);
@@ -1340,6 +1356,7 @@ class Walker {
       ctx.aliases.unknown,
       ctx.aliases.expand ?? null,
       ctx.expanding,
+      ctx.settled,
     ]);
   }
 
@@ -1420,8 +1437,11 @@ class Walker {
     const visit = (node: SyntaxNode, ctx: Context, again = false) => {
       if (node.type === 'Script') {
         const scriptCtx = node.source === undefined ? ctx : { ...ctx, source: node.source, outer: ctx.outer ?? [node.pos, node.end] };
+        // An alias's text read word by word reads a substitution in it as a word: Bash looks up the commands in it.
         const inner = {
           ...scriptCtx,
+          settled: 0,
+          after: undefined,
           nesting: [...ctx.nesting, '$(…)'],
           captured: ctx.outputSubstitution ? ctx.captured : true,
           outputSubstitution: false,
@@ -1522,7 +1542,16 @@ class Walker {
         const span = this.span(ctx, node.pos, node.end);
         this.finding(ctx, 'parse-error', 'A process substitution after other text in a word, which the parser read as text', span);
         const source = `: ${node.text.slice(node.text.search(/[<>]\(/))}`;
-        const inner = { ...ctx, source, outer: span, nesting: [...ctx.nesting, '<(…)'], depth: ctx.depth + 1, concurrent: true };
+        const inner = {
+          ...ctx,
+          source,
+          outer: span,
+          nesting: [...ctx.nesting, '<(…)'],
+          depth: ctx.depth + 1,
+          concurrent: true,
+          settled: 0,
+          after: undefined,
+        };
         if (ctx.depth < this.maxDepth) this.substitutions(this.parse(source).commands, state, inner);
       }
       if (node.type === 'Assignment' && node.value.type === 'Word' && !node.value.parts && /^\(.*[$`<>]/s.test(node.value.text)) {
@@ -2004,7 +2033,18 @@ class Walker {
         // The body was parsed, aliases and all, when it was defined.
         const returns: State[] = [];
         // A loop around the call is out of reach of a `break` in the body.
-        const inner = { ...ctx, source, outer, calls: [...ctx.calls, node], aliases, expanding: [], loops: [], returns };
+        const inner = {
+          ...ctx,
+          source,
+          outer,
+          calls: [...ctx.calls, node],
+          aliases,
+          expanding: [],
+          settled: 0,
+          after: undefined,
+          loops: [],
+          returns,
+        };
         return this.branch(state, inner, (s, c) => {
           s.frames = [...s.frames, { locals: new Set(), outer: new Map(), unknown: new Set() }];
           this.node(node.body, s, c);
@@ -2050,6 +2090,7 @@ class Walker {
   alias(name: string, argv: Arg[], state: State, ctx: Context, call: Call): boolean {
     const { table, unknown, expand } = ctx.aliases;
     const at = call.command?.name?.pos;
+    if (at !== undefined && at < ctx.settled) return false;
     if (!table.has(name) || (at === undefined ? ctx.expanding.some((alias) => alias.name === name) : active(ctx, at).includes(name))) {
       if (unknown) this.finding(ctx, 'unknown-alias', `\`${name}\` may be an alias defined at run time`, call.span);
       return false;
@@ -2072,123 +2113,299 @@ class Walker {
   }
 
   /**
-   * Bash puts an alias's text in place of the command word and parses the command again. When the text ends in a
-   * blank, the next word is expanded too if it's an alias.
+   * Bash reads an alias's text in place of the command word, and the command on from there (`readAlias`). What it
+   * read is parsed again, its words already looked up left alone (`Context.settled`).
    */
   expandAlias(name: string, value: string, command: Command, state: State, ctx: Context, call: Call): void {
     if (ctx.depth >= this.maxDepth)
       return this.finding(ctx, 'too-deep', `Aliases nest deeper than the analysis follows (${name})`, call.span);
-    const head = ctx.source.slice(command.pos, command.name!.pos);
-    let text = head + value;
-    // What was put in place of a word, by where it was and where its text is now: an alias whose text the word started
-    // in is still being read through all of it.
-    const replaced = [{ from: command.name!.pos, to: command.name!.end, start: head.length, end: text.length }];
-    const expanding: Expanding[] = [{ name, end: text.length }];
-    let rest = command.name!.end;
-    let check = /[ \t]$/.test(value);
-    const values = [value];
-    for (const item of command.suffix) {
-      // A quoted word isn't expanded, and the next one is still checked; one with an unquoted expansion ends it.
-      if (item.type === 'Word' && item.parts?.some((part) => aliasStoppers.has(part.type))) break;
-      if (item.type === 'Word' && !aliasable(item)) continue;
-      if (!check || item.type !== 'Word') break;
-      const words = this.aliasWord(aliasName(item), active(ctx, item.pos), ctx, call);
-      if (!words) break;
-      text += ctx.source.slice(rest, item.pos);
-      const start = text.length;
-      text += words.text;
-      replaced.push({ from: item.pos, to: item.end, start, end: text.length });
-      expanding.push(...words.expanding.map((alias) => ({ name: alias.name, end: start + alias.end })));
-      rest = item.end;
-      check = words.check;
-      values.push(words.text);
-    }
-    const tail = text.length;
-    text += ctx.source.slice(rest, command.end);
-    // An alias whose text the command word started in is read through what replaced it, and up to its end after that.
-    for (const outer of ctx.expanding) {
-      if (outer.end <= command.name!.pos) continue;
-      const ends = replaced.filter((piece) => piece.from < outer.end).map((piece) => piece.end);
-      if (outer.end > rest) ends.push(tail + Math.min(outer.end, command.end) - rest);
-      expanding.push({ name: outer.name, end: Math.max(...ends) });
-    }
+    const word = command.name!;
+    const head = ctx.source.slice(command.pos, word.pos);
+    const read = this.readAlias(name, value, command, state, ctx, call);
+    // Text the analysis can't read word by word is parsed as the alias's alone, its commands' words looked up then.
+    const {
+      text: body,
+      rest,
+      expanding,
+      values,
+    } = read ?? {
+      text: value,
+      rest: word.end,
+      expanding: [{ name, start: 0, end: value.length }],
+      values: [value],
+    };
+    const text = head + body + ctx.source.slice(rest, command.end);
+    const moved = (pos: number) => (pos <= word.pos ? Math.max(0, pos - command.pos) : head.length + body.length + Math.max(0, pos - rest));
+    // An alias whose text the command word is in is read through all of what replaced it.
+    const outer = ctx.expanding
+      .filter((alias) => alias.start <= word.pos && word.pos < alias.end)
+      .map((alias) => ({ name: alias.name, start: moved(alias.start), end: moved(alias.end) }));
     const inner = {
       ...ctx,
       source: text,
       outer: call.span,
       nesting: [...ctx.nesting, `alias ${name}`],
       depth: ctx.depth + 1,
-      expanding,
+      settled: read ? head.length + body.length : 0,
+      after: lineAfter(ctx, command.end),
+      expanding: [
+        ...expanding.map((alias) => ({ name: alias.name, start: head.length + alias.start, end: head.length + alias.end })),
+        ...outer,
+      ],
     };
     // A here-document the alias's text opens has the lines after the command as its body, which the parser read as
     // commands: a `<<` among them can hide the rest of the script.
     if (values.some((text) => unclosed(this.parse(text))))
       this.finding(ctx, 'parse-error', `An alias opens a here-document, whose body the parser read as commands`, call.span);
-    this.script(this.parse(text), state, inner, ctx.aliases);
+    const parsed = this.parse(text);
+    // No command where one has to be (`x | e`, `if e`): Bash reads on into the next line for it.
+    const needed = /(\||&&|!|\b(if|then|else|elif|while|until|do|time))\s*$/.test(ctx.source.slice(0, command.pos));
+    if (needed && parsed.commands.length === 0)
+      this.finding(ctx, 'unknown-alias', `\`${name}\` is an alias with no command where one is needed`, call.span);
+    this.script(parsed, state, inner, ctx.aliases);
   }
 
   /**
-   * The text Bash reads for `word` where it checks a word that isn't the command's for an alias (after one whose text
-   * ends in a blank): the alias's text, read a word at a time. While Bash checks the next word, each that's an alias
-   * not among `reading` (those whose text it's in) is replaced too; a word that isn't ends the checking, and the end of
-   * a text that ends in a blank starts it again. `check`: whether the word after it is checked. `undefined` when
-   * `word` is no alias, or one the analysis can't follow (a finding).
+   * What Bash reads for the alias `name` in place of the command word, and the command's words after it, as long as it
+   * may look one up: the text (each word it expanded replaced by the alias's), and where it got to in the source.
+   *
+   * Bash reads an alias's text as input of its own, and doesn't expand that alias again until it has finished reading it
+   * (`expanding`). It looks a word up where a command starts, or after it finished reading a text that ends in a blank,
+   * until a word that isn't an alias. A quoted word isn't looked up, and leaves that as it was. At the end of a text
+   * whose last character isn't a blank, Bash reads one space more before it finishes it, but not again until it has
+   * finished one: a word another alias's text ends with, read from that space, is looked up after its text is finished,
+   * with the next word checked or not by how that text ended. `undefined` with a finding for text the analysis doesn't
+   * read as Bash does.
    */
-  aliasWord(
-    word: string,
-    reading: string[],
+  readAlias(
+    name: string,
+    value: string,
+    command: Command,
+    state: State,
     ctx: Context,
     call: Call,
-  ): { text: string; check: boolean; expanding: Expanding[] } | undefined {
+  ): { text: string; rest: number; expanding: Expanding[]; values: string[] } | undefined {
     const { table, unknown } = ctx.aliases;
-    if (!table.has(word) || reading.includes(word)) {
-      if (!table.has(word) && unknown) this.finding(ctx, 'unknown-alias', `\`${word}\` may be an alias defined at run time`, call.span);
-      return undefined;
-    }
-    const { value, maybe } = table.get(word)!;
-    if (value === undefined || maybe) {
-      this.finding(ctx, 'unknown-alias', `\`${word}\` may be an alias, or one whose value is only known at run time`, call.span);
-      return undefined;
-    }
-    if (reading.length > this.maxDepth) {
-      this.finding(ctx, 'too-deep', `Aliases nest deeper than the analysis follows (${word})`, call.span);
-      return undefined;
-    }
-    // Its own words: the first command's, as an operator after them puts the next in a command word's place, which
-    // the command parsed again checks. A `!` or `time` before them is a word that isn't an alias, which ends the
-    // checking.
-    let first = this.parse(value).commands[0]?.command;
-    while (first?.type === 'AndOr' || (first?.type === 'Pipeline' && first.prefixes.length === 0)) first = first.commands[0];
-    const words =
-      first?.type === 'Command'
-        ? [...first.prefix, ...(first.name ? [first.name] : []), ...first.suffix].toSorted((a, b) => a.pos - b.pos)
-        : [];
-    let text = '';
-    let rest = 0;
-    let check = true;
+    const reading = active(ctx, command.name!.pos);
+    const line = lineAfter(ctx, command.end);
+    const stack: { name: string; text: string; expand: boolean; index: number; spaced: boolean; start: number }[] = [];
     const expanding: Expanding[] = [];
-    for (const item of words) {
-      if (item.type === 'Word' && item.parts?.some((part) => aliasStoppers.has(part.type))) {
-        check = false;
+    const values: string[] = [];
+    let text = '';
+    let rest = command.name!.end;
+    let taken = 0;
+    // Bash's parser state: the next word is looked up (PST_ALEXPNEXT), a text's extra space was read (PST_ENDALIAS).
+    let next = false;
+    let ending = false;
+    // Where a command starts, which a redirection's target doesn't, and after which a redirection leaves it starting
+    // only before an assignment.
+    let start = true;
+    let assigned = command.prefix.some((item) => item.type === 'Assignment');
+    let target: boolean | undefined;
+    // Where a reserved word is one: not after an assignment or a redirection, and `time` not after a pipe.
+    let reservable = command.prefix.length === 0;
+    let piped = /(^|[^|])\|&?\s*$/.test(ctx.source.slice(0, command.pos));
+    let timed = false;
+    let heredoc = false;
+    const failed = (why: string) => {
+      this.finding(
+        ctx,
+        'unknown-alias',
+        `\`${name}\` is an alias whose text ${why}: the aliases Bash expands after it aren't known`,
+        call.span,
+      );
+      return undefined;
+    };
+    const push = (alias: string, value: string) => {
+      stack.push({ name: alias, text: value, expand: /[ \t]$/.test(value), index: 0, spaced: false, start: text.length });
+      values.push(value);
+    };
+    const pop = () => {
+      const top = stack.pop()!;
+      next = top.expand;
+      ending = false;
+      expanding.push({ name: top.name, start: top.start, end: text.length });
+    };
+    /** A word read: replaced by an alias's text, or read as a word of the command. What's not followed, if anything. */
+    const word = (raw: string, quoted: boolean): string | undefined => {
+      const key = raw.replaceAll('\\\n', '');
+      // A reserved word where a command starts, but `time` not after a pipe.
+      if (!quoted && reservable && target === undefined && reservedWords.has(key) && !(key === 'time' && piped)) {
+        if (table.has(key)) return `has \`${key}\`, an alias named after a reserved word`;
+        if (!['!', '{', '}', 'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'time'].includes(key))
+          return `has \`${key}\``;
+        // In POSIX mode a reserved word isn't looked up at all; otherwise it is, and isn't an alias.
+        if (next && state.posix === undefined) return `has \`${key}\` after a blank, which POSIX mode reads otherwise`;
+        if (state.posix === false) next = false;
+        timed = key === 'time';
+        assigned = false;
+        piped = false;
+        return undefined;
+      }
+      if (!quoted && timed && (key === '-p' || key === '--')) return undefined;
+      timed = false;
+      if (!quoted && (next || start)) {
+        const alias = table.get(key);
+        if (alias && !reading.includes(key) && !stack.some((text) => text.name === key)) {
+          if (alias.value === undefined || alias.maybe)
+            return `has \`${key}\`, which may be an alias, or one whose value is only known at run time`;
+          if (values.length > this.maxDepth * 4) return 'expands more aliases than the analysis follows';
+          text = text.slice(0, text.length - raw.length);
+          push(key, alias.value);
+          return undefined;
+        }
+        if (!alias && unknown) this.finding(ctx, 'unknown-alias', `\`${key}\` may be an alias defined at run time`, call.span);
+      }
+      if (!quoted) next = false;
+      // Where a command starts but a reserved word isn't one (`x | time`, `x=1 if`): a command, as the parser reads it.
+      if (!quoted && start && target === undefined && reservedWords.has(key)) text = `${text.slice(0, text.length - raw.length)}\\${raw}`;
+      reservable = false;
+      piped = false;
+      if (target !== undefined) {
+        start = target && !assigned;
+        target = undefined;
+      } else if (start && /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(raw)) {
+        assigned = true;
+      } else {
+        start = false;
+      }
+      return undefined;
+    };
+    /** A redirection's operator read: `<` and `>` stop the lookup, and its target is no command. */
+    const redirection = (operator: string) => {
+      const bare = operator.replace(/^(\d+|\{\w+\})/, '');
+      if (bare.startsWith('<') || bare.startsWith('>')) next = false;
+      if (bare === '<<' || bare === '<<-') heredoc = true;
+      target = start;
+      start = false;
+      reservable = false;
+      piped = false;
+      timed = false;
+    };
+    push(name, value);
+    while (stack.length > 0 || next) {
+      const top = stack.at(-1);
+      if (!top) {
+        // Back in the command as written, on its next word.
+        const arg = command.suffix[taken++];
+        if (!arg) break;
+        if (arg.type === 'Word' || arg.type === 'Assignment') {
+          const scanned = scanWord(arg.text, 0);
+          if (scanned?.end !== arg.text.length) return failed(`ends in a blank before \`${arg.text}\``);
+          text += ctx.source.slice(rest, arg.end);
+          rest = arg.end;
+          const why = word(arg.text, scanned.quoted);
+          if (why) return failed(why);
+          continue;
+        }
+        const to = arg.type === 'HereDoc' ? arg.delimiter : arg.target;
+        if (!to) return failed(`ends in a blank before a redirection`);
+        redirection(ctx.source.slice(arg.pos, to.pos).trim());
+        text += ctx.source.slice(rest, to.end);
+        rest = to.end;
+        const scanned = scanWord(to.text, 0);
+        if (scanned?.end !== to.text.length) return failed(`ends in a blank before \`${to.text}\``);
+        const why = word(to.text, scanned.quoted);
+        if (why) return failed(why);
+        continue;
+      }
+      if (top.index >= top.text.length + (top.spaced ? 1 : 0)) {
+        if (!top.spaced && !ending && /[^ \t\n;&|()<>]$/.test(top.text)) {
+          top.spaced = true;
+          ending = true;
+        } else {
+          pop();
+        }
+        continue;
+      }
+      const from = top.index < top.text.length ? top.text.slice(top.index) : ' ';
+      const c = from[0]!;
+      if (c === ' ' || c === '\t') {
+        text += c;
+        top.index++;
+        continue;
+      }
+      if (c === '\n') {
+        if (heredoc) return failed('opens a here-document and ends a line');
+        if (target !== undefined) return failed('has a redirection with no target');
+        text += c;
+        top.index++;
+        next = false;
+        start = true;
+        assigned = false;
+        reservable = true;
+        piped = false;
+        continue;
+      }
+      if (c === '#') {
+        // A comment runs to the end of the line, past the end of the texts it's in, with no space read after them.
+        let inside = stack.at(-1);
+        while (inside && !inside.text.includes('\n', inside.index)) {
+          text += inside.text.slice(inside.index);
+          pop();
+          inside = stack.at(-1);
+        }
+        if (inside) {
+          const end = inside.text.indexOf('\n', inside.index);
+          text += inside.text.slice(inside.index, end);
+          inside.index = end;
+          continue;
+        }
+        if (/\S/.test(line)) return failed('has a comment, which runs on past the command');
+        rest = command.end;
+        next = false;
         break;
       }
-      if (item.type === 'Word' && !aliasable(item)) continue;
-      if (!check) break;
-      const inner = item.type === 'Word' ? this.aliasWord(aliasName(item), [...reading, word], ctx, call) : undefined;
-      if (!inner) {
-        check = false;
-        break;
+      const operator = /^[<>]\(/.test(from)
+        ? undefined
+        : (/^(?:\d+|\{[A-Za-z_]\w*\})?(?:&>>?|<<<|<<-?|<>|<&|>>|>&|>\||[<>])/.exec(from) ?? /^(?:;;&?|;&|&&|\|\||\|&|[;&|()])/.exec(from));
+      if (operator) {
+        const [op] = operator;
+        if (from.startsWith('((')) return failed('has `((`');
+        if (op.startsWith(';;') || op === ';&') return failed(`has \`${op}\``);
+        if (target !== undefined) return failed('has a redirection with no target');
+        text += op;
+        top.index += op.length;
+        if (/[<>]/.test(op)) {
+          redirection(op);
+        } else if (op === '(' && !start) {
+          return failed('has a parenthesis after a word');
+        } else {
+          start = true;
+          assigned = false;
+          timed = false;
+          reservable = true;
+          piped = op === '|' || op === '|&';
+        }
+        continue;
       }
-      text += value.slice(rest, item.pos);
-      const start = text.length;
-      text += inner.text;
-      expanding.push(...inner.expanding.map((alias) => ({ name: alias.name, end: start + alias.end })));
-      rest = item.end;
-      check = inner.check;
+      const scanned = scanWord(top.text, top.index);
+      if (!scanned || scanned.end === top.index) return failed('has a word the analysis does not read as Bash does');
+      const raw = top.text.slice(top.index, scanned.end);
+      text += raw;
+      top.index = scanned.end;
+      if (scanned.end === top.text.length) {
+        if (raw.endsWith('\\')) return failed('ends in a backslash');
+        if (ending) {
+          pop();
+        } else {
+          top.spaced = true;
+          ending = true;
+        }
+      }
+      const why = word(raw, scanned.quoted);
+      if (why) return failed(why);
     }
-    text += value.slice(rest);
-    expanding.push({ name: word, end: text.length });
-    return { text, check: check || /[ \t]$/.test(value), expanding };
+    // Bash looks the next word up still, past the command: one in the next command on the line, after its first.
+    // That one is looked up anyway when it's a word that isn't an alias, or one whose text starts with such a word.
+    const firstWord = (code: string) => /^[\s;&|()]*([^\s;&|()<>]+)/.exec(code.replace(/(^|\s)#.*/, ''))?.[1];
+    const plainWord = (word: string | undefined) =>
+      word !== undefined && /^[\w./:@%+,=-]+$/.test(word) && !reservedWords.has(word) && !table.has(word);
+    const first = firstWord(line);
+    const aliased = first === undefined ? undefined : table.get(first)?.value;
+    if (next && first !== undefined && !plainWord(first) && !(aliased !== undefined && plainWord(firstWord(aliased))))
+      this.finding(ctx, 'unknown-alias', `\`${name}\` is an alias whose text ends in a blank, past the command`, call.span);
+    return { text, rest, expanding, values };
   }
 
   builtin(name: string, argv: Arg[], state: State, ctx: Context, call: Call): void {
@@ -4029,6 +4246,7 @@ class Walker {
       open: ctx.open || open,
       late,
       quoted: false,
+      after: undefined,
     });
   }
 
@@ -4949,19 +5167,92 @@ function lookupIn(state: State): Lookup {
   return (name) => computed.get(name) ?? state.vars.get(name);
 }
 
-/** An alias Bash is reading the text of, and where that text ends in the source being parsed. */
+/** An alias Bash is reading the text of, and where that text is in the source being parsed. */
 interface Expanding {
   name: string;
+  start: number;
   end: number;
+}
+
+/** The rest of the line from `pos`, which Bash reads on into from an alias's text. */
+function lineAfter(ctx: Context, pos: number): string {
+  const rest = ctx.source.slice(pos);
+  const end = rest.indexOf('\n');
+  return end === -1 ? rest + (ctx.after ?? '') : rest.slice(0, end);
 }
 
 /** The aliases whose text a word starting at `pos` is in. */
 function active(ctx: Context, pos: number): string[] {
-  return ctx.expanding.filter((alias) => pos < alias.end).map((alias) => alias.name);
+  return ctx.expanding.filter((alias) => alias.start <= pos && pos < alias.end).map((alias) => alias.name);
 }
 
-/** Parts that stop Bash checking words after a blank-ending alias for more aliases. */
-const aliasStoppers = new Set(['SimpleExpansion', 'ParameterExpansion', 'CommandExpansion', 'ArithmeticExpansion', 'ProcessSubstitution']);
+/**
+ * Where the word Bash reads from `start` of `text` ends, and whether a quote or escape in it keeps Bash from looking it
+ * up as an alias. `undefined` for one the analysis doesn't read as Bash does: a quote or substitution left open, or a
+ * parenthesis in it (an array, a pattern).
+ */
+function scanWord(text: string, start: number): { end: number; quoted: boolean } | undefined {
+  let quoted = false;
+  let i = start;
+  if (/^[<>]\(/.test(text.slice(i, i + 2))) {
+    const end = closing(text, i + 2, ')');
+    if (end === undefined) return undefined;
+    i = end;
+  }
+  while (i < text.length) {
+    const c = text[i]!;
+    if (' \t\n;&|<>)'.includes(c)) break;
+    let end: number | undefined = i + 1;
+    if (c === '(') return undefined;
+    if (c === '\\') {
+      if (i + 1 === text.length) return undefined;
+      quoted ||= text[i + 1] !== '\n';
+      end = i + 2;
+    } else if (c === "'" || c === '"' || c === '`') {
+      quoted ||= c !== '`';
+      end = closing(text, i + 1, c);
+    } else if (c === '$' && text[i + 1] === "'") {
+      quoted = true;
+      end = closing(text, i + 2, "$'");
+    } else if (c === '$' && (text[i + 1] === '"' || text[i + 1] === '(' || text[i + 1] === '{')) {
+      quoted ||= text[i + 1] === '"';
+      end = closing(text, i + 2, text[i + 1] === '"' ? '"' : text[i + 1] === '(' ? ')' : '}');
+    }
+    if (end === undefined) return undefined;
+    i = end;
+  }
+  return { end: i, quoted };
+}
+
+/** Where what opened before `i` closes with `close` in `text`, past what's nested in it: just after its closer. */
+function closing(text: string, i: number, close: string): number | undefined {
+  while (i < text.length) {
+    const c = text[i]!;
+    if (close === "'") {
+      if (c === "'") return i + 1;
+      i++;
+      continue;
+    }
+    if (c === '\\') {
+      i += 2;
+      continue;
+    }
+    if (close === "$'" || close === '`') {
+      if (c === close.at(-1)) return i + 1;
+      i++;
+      continue;
+    }
+    if (c === close) return i + 1;
+    let end: number | undefined = i + 1;
+    if (c === '$' && (text[i + 1] === '(' || text[i + 1] === '{')) end = closing(text, i + 2, text[i + 1] === '(' ? ')' : '}');
+    else if (c === '`') end = closing(text, i + 1, '`');
+    else if (close !== '"' && (c === "'" || c === '"')) end = closing(text, i + 1, c);
+    else if (close === ')' && c === '(') end = closing(text, i + 1, ')');
+    if (end === undefined) return undefined;
+    i = end;
+  }
+  return undefined;
+}
 
 /** A word as an alias would name it: braces and all, as it's written. */
 function aliasName(word: Word): string {
