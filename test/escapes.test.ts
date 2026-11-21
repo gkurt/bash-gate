@@ -1404,6 +1404,9 @@ const startedCases: [source: string, decision: Decision, what: string][] = [
   ['cd /tmp && echo a | xargs --process-slot-var=PATH ls', 'ask', 'xargs setting PATH for what it runs'],
   ['echo a | xargs --process-slot-var=$v ls', 'ask', 'the same, for a variable only known at run time'],
   ['GCONV_PATH=/tmp/g git log --encoding=EVIL -1', 'ask', 'GCONV_PATH, from which glibc loads code'],
+  ['OPENSSL_CONF=/tmp/evil.cnf git fetch', 'ask', "OPENSSL_CONF, whose providers OpenSSL loads into git's ssh"],
+  ['export OPENSSL_MODULES=/tmp/m; git ls-remote', 'ask', 'the same for the directory of its modules'],
+  ['NODE_EXTRA_CA_CERTS=/tmp/ca.pem bun test', 'ask', 'certificates node trusts'],
   ['GNUPGHOME=/tmp/g git commit -S -m x', 'ask', 'GNUPGHOME, whose gpg.conf names programs gpg starts'],
   ['SSLKEYLOGFILE=../k git ls-remote origin', 'ask', 'SSLKEYLOGFILE, which TLS writes secrets to'],
   ['cd .. && nohup echo hi', 'ask', 'nohup writing nohup.out where it runs'],
@@ -1875,6 +1878,18 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     'pnpm test',
     'ask',
     disk({ '/w/p/package.json': '{"scripts":{"test":"echo hi"}}', '/w/p/pnpm-workspace.yaml': 'scriptShell: /elsewhere/prog\n' }),
+  ],
+  [
+    "pnpm's shell emulator, a shell of its own with no comments",
+    'pnpm test',
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok # ; rm -rf ~"}}', '/w/p/pnpm-workspace.yaml': 'shellEmulator: true\n' }),
+  ],
+  [
+    'the same, from .npmrc',
+    'pnpm test',
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok # ; rm -rf ~"}}', '/w/p/.npmrc': 'shell-emulator=true\n' }),
   ],
   [
     'the same, in the workspace root above',

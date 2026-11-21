@@ -371,7 +371,7 @@ const setOptions = new Set(
  * (prompt strings and `PROMPT_COMMAND` are walked as code instead).
  */
 const sensitive =
-  /^(PATH|PWD|POSIXLY_CORRECT|MAGIC|RIPGREP_CONFIG_PATH|BASH_FUNC_.+|EXECIGNORE|BASH_ENV|ENV|IFS|SHELLOPTS|BASHOPTS|BASH_LOADABLES_PATH|TEXTDOMAIN|TEXTDOMAINDIR|CDPATH|HOME|ZDOTDIR|TMPDIR|XDG_CONFIG_HOME|XDG_CACHE_HOME|XDG_DATA_HOME|LD_[A-Z_]+|DYLD_[A-Z_]+|GIT_[A-Z0-9_]+|GH_(PAGER|EDITOR|BROWSER|CONFIG_DIR|PATH|HOST|REPO)|(HTTPS?|ALL)_PROXY|(https?|all)_proxy|BROWSER|PAGER|MANPAGER|MANOPT|SHELL|GCONV_PATH|GNUPGHOME|SSLKEYLOGFILE|GNUTLS_KEYLOGFILE|BUN_INSPECT\w*|BIOME_LOG_PATH|(HOST_|TARGET_)?(CC|CXX|CPP|AR|LD|RANLIB)(_\w+)?|(HOST_|TARGET_)?(C|CXX|CPP|LD)FLAGS(_\w+)?|pnpm_config_\w+|PNPM_CONFIG_\w+|EDITOR|VISUAL|LESS|LESSOPEN|LESSCLOSE|LESSKEY\w*|NODE_OPTIONS|BUN_OPTIONS|CARGO_[A-Z0-9_]+|RUSTC(_WRAPPER|_WORKSPACE_WRAPPER)?|RUSTDOC|RUSTFLAGS|RUSTDOCFLAGS|RUSTUP_TOOLCHAIN|RUSTUP_HOME|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|SUDO_ASKPASS|[Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_\w+|FUNCNEST|HISTFILE|HISTFILESIZE|PKG_CONFIG\w*|CMAKE\w*|PROTOC\w*|PYO3_\w+|LIBCLANG_PATH|CLANG_PATH|LLVM_CONFIG_PATH|BINDGEN_\w+|KUBECONFIG|KUBERC|KUBECTL_\w+|KUBE_EDITOR|KUBECACHEDIR|HELM_\w+|TF_CLI_ARGS\w*|TF_CLI_CONFIG_FILE|TERRAFORM_CONFIG|TF_DATA_DIR|TF_PLUGIN_CACHE\w*|TF_REATTACH_PROVIDERS|TF_STACKS_\w+|TF_LOG_PATH|TF_WORKSPACE)$/;
+  /^(PATH|PWD|POSIXLY_CORRECT|MAGIC|RIPGREP_CONFIG_PATH|BASH_FUNC_.+|EXECIGNORE|BASH_ENV|ENV|IFS|SHELLOPTS|BASHOPTS|BASH_LOADABLES_PATH|TEXTDOMAIN|TEXTDOMAINDIR|CDPATH|HOME|ZDOTDIR|TMPDIR|XDG_CONFIG_HOME|XDG_CACHE_HOME|XDG_DATA_HOME|LD_[A-Z_]+|DYLD_[A-Z_]+|OPENSSL_\w+|SSL_CERT_(FILE|DIR)|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|COREPACK_\w+|BUN_CONFIG_\w+|BUN_INSTALL\w*|GIT_[A-Z0-9_]+|GH_(PAGER|EDITOR|BROWSER|CONFIG_DIR|PATH|HOST|REPO)|(HTTPS?|ALL)_PROXY|(https?|all)_proxy|BROWSER|PAGER|MANPAGER|MANOPT|SHELL|GCONV_PATH|GNUPGHOME|SSLKEYLOGFILE|GNUTLS_KEYLOGFILE|BUN_INSPECT\w*|BIOME_LOG_PATH|(HOST_|TARGET_)?(CC|CXX|CPP|AR|LD|RANLIB)(_\w+)?|(HOST_|TARGET_)?(C|CXX|CPP|LD)FLAGS(_\w+)?|pnpm_config_\w+|PNPM_CONFIG_\w+|EDITOR|VISUAL|LESS|LESSOPEN|LESSCLOSE|LESSKEY\w*|NODE_OPTIONS|BUN_OPTIONS|CARGO_[A-Z0-9_]+|RUSTC(_WRAPPER|_WORKSPACE_WRAPPER)?|RUSTDOC|RUSTFLAGS|RUSTDOCFLAGS|RUSTUP_TOOLCHAIN|RUSTUP_HOME|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|SUDO_ASKPASS|[Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_\w+|FUNCNEST|HISTFILE|HISTFILESIZE|PKG_CONFIG\w*|CMAKE\w*|PROTOC\w*|PYO3_\w+|LIBCLANG_PATH|CLANG_PATH|LLVM_CONFIG_PATH|BINDGEN_\w+|KUBECONFIG|KUBERC|KUBECTL_\w+|KUBE_EDITOR|KUBECACHEDIR|HELM_\w+|TF_CLI_ARGS\w*|TF_CLI_CONFIG_FILE|TERRAFORM_CONFIG|TF_DATA_DIR|TF_PLUGIN_CACHE\w*|TF_REATTACH_PROVIDERS|TF_STACKS_\w+|TF_LOG_PATH|TF_WORKSPACE)$/;
 
 /** Redirections that may leave the shell's output or errors on a file opened for reading: `1<f`, `<>`, `1>&3`. */
 const opensOutputs = /\d<(?![<(])|<>|>&\s*[3-9]/;
@@ -3595,7 +3595,9 @@ class Walker {
       // A repository whose config says it's bare runs a relative hooks path from wherever git started.
       const bare = entries.some((entry) => entry.key === 'core.bare' && !/^(false|no|off|0)$/i.test(entry.value));
       const certain = (path: string): string | undefined => {
-        if (path === '' || path.startsWith('%(') || hooksPaths.some((entry) => entry.conditional)) return undefined;
+        // `:(optional)` before a path makes git drop the setting when nothing is there.
+        if (path === '' || path.startsWith('%(') || path.startsWith(':(') || hooksPaths.some((entry) => entry.conditional))
+          return undefined;
         if (path.startsWith('/')) return this.openedPath(root, path);
         if (path.startsWith('~'))
           return /^~(\/|$)/.test(path) && call.home !== undefined ? this.openedPath(root, path, call.home) : undefined;
@@ -4099,6 +4101,11 @@ class Walker {
         const entries = npmrcEntries(npmrc);
         const value = entries.findLast(([key]) => key === 'script-shell')?.[1];
         if (value !== undefined && !shell(value, dir)) walked = false;
+        // pnpm's shell emulator runs scripts in a shell of its own, which reads them differently (no comments).
+        if (program === 'pnpm' && entries.some(([key]) => key === 'shell-emulator')) {
+          parsed.effects.add('exec:arbitrary');
+          walked = false;
+        }
         if (entries.some(([key]) => key === 'workspace' || key === 'workspaces' || key === 'include-workspace-root')) {
           parsed.effects.add('exec:file');
           walked = false;
@@ -4106,6 +4113,10 @@ class Walker {
       }
       if (program !== 'pnpm') continue;
       const yaml = text(`${dir === '/' ? '' : dir}/pnpm-workspace.yaml`);
+      if (yaml !== undefined && /shell-?emulator/i.test(yaml)) {
+        parsed.effects.add('exec:arbitrary');
+        walked = false;
+      }
       if (yaml === undefined || !/script-?shell/i.test(yaml)) continue;
       // Only `scriptShell: value` on a line of its own is read; any other mention of it may name any shell.
       const entry = /^scriptShell[ \t]*:[ \t]*(["']?)([^"'#\s]*)\1[ \t]*(#.*)?$/m.exec(yaml);
@@ -4884,7 +4895,8 @@ function parseGitConfig(text: string): { entries: { key: string; value: string }
       value += escaped;
     }
     if (quoted) return bad();
-    entries.push({ key, value });
+    // git keeps a value up to a NUL.
+    entries.push({ key, value: value.split('\0')[0]! });
   }
   return { entries, bad: false };
 }

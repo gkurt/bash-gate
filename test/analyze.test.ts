@@ -425,6 +425,9 @@ describe('invocations', () => {
     expect(result('git --work-tree=/repo commit -m x', relative).asked).toBe(true);
     expect(result('git commit -m x', repository('[core]\n\thooksPath = %(prefix)/hooks\n')).asked).toBe(true);
     expect(result('git commit -m x', repository('[core]\n\thooksPath = ~other/hooks\n'), '/repo', { HOME: '/home/me' }).asked).toBe(true);
+    // `:(optional)` is git's own prefix, and a value ends at a NUL.
+    expect(result('git commit -m x', repository('[core]\n\thooksPath = :(optional)hooks\n')).asked).toBe(true);
+    expect(result('git commit -m x', repository('[core]\n\thooksPath = hooks\0x\n'))).toEqual(followed);
     // An include git may not take, and the file `extensions.worktreeConfig` adds.
     const included = { '/repo/.git/more.conf': '[core]\n\thooksPath = /elsewhere\n' };
     expect(result('git commit -m x', repository('[includeIf "gitdir:/x/"]\n\tpath = more.conf\n', included)).asked).toBe(true);
