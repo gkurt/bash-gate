@@ -4355,7 +4355,11 @@ class Walker {
           )
         : [];
     if ([...unknownValues, ...configValues].some((arg) => secret(arg, program !== 'git'))) return true;
-    if (program === 'git' && /^(add|check-attr|check-ignore|ls-files|restore|rm|status)$/.test(command ?? '')) return false;
+    // Unless a long option the spec doesn't know may take one as the file it reads (`git add --pathspec-from-file .env`).
+    if (program === 'git' && /^(add|check-attr|check-ignore|ls-files|restore|rm|status)$/.test(command ?? '')) {
+      const takes = parsed.unknownOptions.some((name) => name.startsWith('--') && parsed.options[name]?.includes(true));
+      return [...parsed.reads, ...(takes ? parsed.positionals : [])].some((arg) => secret(arg, false));
+    }
     // cp reads its sources, not where it copies them to (`cp .env.example .env`).
     const copied = (arg: Arg) =>
       program === 'cp' && arg.kind === 'static' && parsed.writes.some((write) => write.kind === 'static' && write.value === arg.value);
@@ -4365,7 +4369,9 @@ class Walker {
       [arg.value, resolvePath(call.cwd, arg.value, call.home)].some(
         (path) => path !== undefined && (secretDirectory(path) || holdsHome(path, call.cwd, call.home)),
       );
-    return [...parsed.reads, ...parsed.positionals, ...config].some(
+    // binutils reads `@file` for more arguments, and prints a word of it that names no file.
+    const responses = program === 'strings' ? parsed.positionals.flatMap((arg) => responseFile(arg)) : [];
+    return [...parsed.reads, ...parsed.positionals, ...config, ...responses].some(
       (arg) => !copied(arg) && (secret(arg, program !== 'git') || directory(arg)),
     );
   }
@@ -5595,6 +5601,12 @@ function numericValue(value: Value): boolean {
  * Whether a glob may match a file that holds secrets: the pattern Bash matches with, and each field it splits into, or,
  * with a part only known at run time, any name its known end allows (`$x*`).
  */
+/** The file an `@file` argument names. */
+function responseFile(arg: Arg): Arg[] {
+  if (arg.kind === 'static') return arg.value.startsWith('@') ? [{ kind: 'static', value: arg.value.slice(1) }] : [];
+  return arg.text.startsWith('@') ? [{ ...arg, text: arg.text.slice(1) }] : [];
+}
+
 /**
  * Whether a resolved directory is HOME or holds it, where the dotfiles with credentials are (`~/.netrc`, `~/.ssh`): `~`,
  * `/`, and with HOME unknown, anywhere above where the script is.

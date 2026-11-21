@@ -448,6 +448,13 @@ function loadsFrom(parsed: Parsed, args: (Arg | true)[]): void {
 }
 
 const given = (parsed: Parsed, ...names: string[]) => names.some((name) => parsed.options[name] !== undefined);
+/** Whether an option the spec doesn't know takes a message back, as git's `--no-<option>` does and any abbreviation of it. */
+const negates = (parsed: Parsed) =>
+  parsed.unknownOptions.some(
+    (name) =>
+      name.startsWith('--no-') &&
+      ['message', 'file', 'reuse-message', 'reedit-message', 'fixup', 'squash'].some((option) => `--no-${option}`.startsWith(name)),
+  );
 
 /** Options spelled in camelCase, each also in kebab-case, as yargs and cac read them: `--setupFiles`, `--setup-files`. */
 function camel(...spellings: string[]): string[] {
@@ -1001,7 +1008,10 @@ const git: CommandSpec = {
         o('--output=', { role: 'write' }),
       ),
     },
-    show: { abbreviations: true, options: opts('--format=?', '--pretty=?', '--stat=?', '--name-only', o('--output=', { role: 'write' })) },
+    show: {
+      abbreviations: true,
+      options: opts('--format=?', '--pretty=?', '--stat=?', '--name-only', o('-L=', { role: 'read' }), o('--output=', { role: 'write' })),
+    },
     diff: {
       abbreviations: true,
       options: opts(
@@ -1015,11 +1025,18 @@ const git: CommandSpec = {
       ),
     },
     // Those that take the diff and log options write `--output`.
-    ...each('shortlog rev-list whatchanged', { abbreviations: true, options: opts(o('--output=', { role: 'write' })) }),
+    ...each('shortlog rev-list', { abbreviations: true, options: opts(o('--output=', { role: 'write' })) }),
+    whatchanged: { abbreviations: true, options: opts(o('-L=', { role: 'read' }), o('--output=', { role: 'write' })) },
     // `--contents` blames a file's text, which it prints; a bad revision in `--ignore-revs-file` is printed in the error.
     ...each('blame annotate', {
       abbreviations: true,
-      options: opts(o('--output=', { role: 'write' }), o('--contents=', { role: 'read' }), o('--ignore-revs-file=', { role: 'read' })),
+      // `-S` names a grafts file, whose bad lines are printed in the error.
+      options: opts(
+        o('--output=', { role: 'write' }),
+        o('--contents=', { role: 'read' }),
+        o('--ignore-revs-file=', { role: 'read' }),
+        o('-S=', { role: 'read' }),
+      ),
     }),
     // `expire`, `delete` and `drop` remove entries (a stash is one), and `show` (by default) writes `--output`.
     reflog: { abbreviations: true, options: opts(o('--output=', { role: 'write' })), finish: finishReflog },
@@ -1098,12 +1115,17 @@ const git: CommandSpec = {
         '--allow-empty',
         '-s --signoff',
         o('-t= --template=', { role: 'read' }),
+        // `-uno` is no `-n`.
+        '-u=? --untracked-files=?',
+        o('--pathspec-from-file=', { role: 'read' }),
       ),
       finish(parsed) {
-        // Without a message, it opens the editor.
+        // Without a message, it opens the editor: one given and then taken back (`-m x --no-message`) is none.
         const fixup = staticValue(parsed.options['--fixup']?.filter((value) => value !== true).at(-1));
         const message =
-          given(parsed, '--message', '--file', '--reuse-message', '--no-edit') || (fixup !== undefined && !/^(amend|reword):/.test(fixup));
+          !negates(parsed) &&
+          (given(parsed, '--message', '--file', '--reuse-message', '--no-edit') ||
+            (fixup !== undefined && !/^(amend|reword):/.test(fixup)));
         if (!message) for (const effect of editor) parsed.effects.add(effect);
       },
     },
@@ -1269,7 +1291,13 @@ const git: CommandSpec = {
     restore: {
       abbreviations: true,
       effects: ['fs:write'],
-      options: opts('-s= --source=', '-S --staged', '-W --worktree', '-p --patch'),
+      options: opts(
+        '-s= --source=',
+        '-S --staged',
+        '-W --worktree',
+        o('-p --patch', { effects: editor }),
+        o('--pathspec-from-file=', { role: 'read' }),
+      ),
       finish: finishRestore,
     },
     reset: {
@@ -1332,11 +1360,13 @@ const git: CommandSpec = {
         '-u= --local-user=',
         o('-e --edit', { effects: editor }),
         '-l --list',
+        '--trailer=',
       ),
       // An annotated tag without a message opens the editor.
       finish(parsed) {
-        const annotated = given(parsed, '--annotate', '--sign', '--local-user');
-        if (annotated && !given(parsed, '--message', '--file')) for (const effect of editor) parsed.effects.add(effect);
+        const annotated = given(parsed, '--annotate', '--sign', '--local-user', '--trailer');
+        if ((annotated && !given(parsed, '--message', '--file')) || negates(parsed))
+          for (const effect of editor) parsed.effects.add(effect);
       },
     },
     merge: {

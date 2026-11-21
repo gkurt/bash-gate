@@ -379,7 +379,9 @@ function readOption(args: Arg[], i: number, spec: CommandSpec | undefined, parse
     const name = `-${value[j]}`;
     const option = findOption(spec, name);
     if (!option) {
-      unknown(parsed, name, true);
+      // What follows a letter the spec doesn't know may be its value (`git blame -S.env`), unless the word is a number.
+      const rest = value.slice(j + 1);
+      unknown(parsed, name, spec && rest && !/^-\d+$/.test(value) ? { kind: 'static', value: rest } : true);
       continue;
     }
     if (spec?.cobra && value[j + 1] === '=') {

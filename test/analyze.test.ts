@@ -463,6 +463,8 @@ describe('invocations', () => {
     expect(hooks('git push')).toBe(`${writes} pre-push`);
     expect(hooks('git commit -m x')).toBe(`${writes} pre-commit commit-msg post-commit pre-auto-gc`);
     expect(hooks('git commit --no-verify -m x')).toBe(`${writes} post-commit pre-auto-gc`);
+    // `-uno` is `--untracked-files=no`, with no `-n` in it.
+    expect(hooks('git commit -uno -m x')).toBe(`${writes} pre-commit commit-msg post-commit pre-auto-gc`);
     expect(hooks('git pull')).toBe(`${writes} pre-rebase post-checkout post-merge pre-auto-gc pre-commit commit-msg post-commit`);
     // A command the table doesn't have, an alias or one only known at run time may run any hook.
     for (const source of ['git frobnicate', 'git worktree add ../w', 'git "$x"', 'git stash "$x"'])

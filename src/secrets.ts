@@ -326,6 +326,10 @@ export function printsEnvironment(program: string | null, argv: Arg[], runs: boo
     case 'gojq':
     case 'jaq': {
       const filter = jqFilter(args);
+      // jq before 1.8 reads `--library-path` as `-L` with its value attached, so the word after is the filter.
+      const library = args.findIndex((arg) => arg.kind === 'static' && arg.value === '--library-path');
+      const after = library === -1 ? undefined : args[library + 1];
+      if (after?.kind === 'static' && jqReadsEnvironment(after.value)) return true;
       return filter === 'file' || filter?.kind === 'dynamic' || (filter !== undefined && jqReadsEnvironment(filter.value));
     }
     case 'yq': {
