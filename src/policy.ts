@@ -228,7 +228,10 @@ function matchCommand(pattern: string, invocation: Invocation): Tri {
     // A subcommand only known at run time may be any, and so may every level under it.
     const unknown = k === invocation.subcommands.length ? invocation.unknownSubcommand : undefined;
     if (unknown?.kind === 'dynamic') return 1;
-    if (!unknown || !(alternatives.includes('*') || alternatives.includes(unknown.value)) || k < subcommands.length - 1) return 0;
+    if (!unknown) return 0;
+    const named = alternatives.includes('*') || alternatives.includes(unknown.value);
+    // A first word git doesn't know may be an alias of any command, from a config the analysis never reads.
+    if (!named || k < subcommands.length - 1) return invocation.program === 'git' && k === 0 ? 1 : 0;
   }
   return 2;
 }
@@ -273,7 +276,8 @@ function matchEffects(effects: Effect[], invocation: Invocation, all: boolean): 
  * against the start isn't known may match any relative glob.
  */
 function matchPaths(globs: string[], args: Arg[], invocation: Invocation, all: boolean, start: Start): Tri {
-  const patterns = globs.map(globToRegExp);
+  // A rule that may match ignores case, as Windows and macOS do (`~/library/launchagents`).
+  const patterns = globs.map((glob) => globToRegExp(glob, !all));
   const anchored = (path: string) => !path.startsWith('/') && !path.startsWith('~');
   const absolute = globs.some((glob) => !anchored(glob));
   const relative = globs.some(anchored);
@@ -299,6 +303,19 @@ function matchPaths(globs: string[], args: Arg[], invocation: Invocation, all: b
       local,
       ...real,
     ].filter((form) => typeof form === 'string');
+    // Windows reads `\` as `/`, drops the dots and spaces a name ends in, and takes `name::$INDEX_ALLOCATION` (or any
+    // stream) for the name: a rule that may match is tried on the path spelled without them.
+    const plain = all ? arg.value : windowsPath(arg.value);
+    if (plain !== arg.value) {
+      const again = resolvePath(invocation.cwd, plain, invocation.home);
+      const placed = again?.startsWith('/') && start.cwd !== undefined ? relativePath(again, start.cwd) : undefined;
+      forms.push(
+        plain,
+        ...[again, placed, ...homes.map((home) => (again === undefined ? undefined : tildePath(again, home)))].filter(
+          (form) => typeof form === 'string',
+        ),
+      );
+    }
     // On a filesystem that ignores case (Windows, macOS), `.GIT/config` is `.git/config`: a rule that may match is
     // tried on that spelling too. A rule that must match every path isn't.
     // Windows also names `.git` by its short name, `GIT~1`.
@@ -311,9 +328,12 @@ function matchPaths(globs: string[], args: Arg[], invocation: Invocation, all: b
     if (!all && matches) return 2;
     // Windows also names a file by an 8.3 short name (`BASHRC~1` is `.bashrc`), which may be any name it shortens.
     const short = shortName.test(arg.value);
-    const outside = short || resolved === undefined || resolved === '..' || resolved.startsWith('../') || physical === null;
+    // A drive letter is an absolute path on Windows, wherever Bash mounts the drive (`/c`, `/mnt/c`).
+    const drive = /^[a-z]:/i.test(arg.value);
+    const outside = short || drive || resolved === undefined || resolved === '..' || resolved.startsWith('../') || physical === null;
     const unplaced =
       short ||
+      drive ||
       resolved === undefined ||
       physical === null ||
       (!anchored(resolved) && local === undefined) ||
@@ -331,8 +351,19 @@ function foldCase(path: string): string {
   return path.replaceAll(/(^|\/)(?:\.git|git~\d+)(?=\/|$)/gi, '$1.git').replaceAll(/(^|\/)head(?=\/|$)/gi, '$1HEAD');
 }
 
+/** `path` as Windows names the file: `/` for `\`, and each name without the dots, spaces and stream it ends in. */
+function windowsPath(path: string): string {
+  return path
+    .replaceAll('\\', '/')
+    .split('/')
+    .map((name, i) =>
+      /^\.{1,2}$/.test(name) || (i === 0 && /^[a-z]:$/i.test(name)) ? name : name.replace(/:.*$/s, '').replace(/[. ]+$/, ''),
+    )
+    .join('/');
+}
+
 /** `**` crosses directories, `*` and `?` don't; everything else is literal. */
-function globToRegExp(glob: string): RegExp {
+function globToRegExp(glob: string, insensitive = false): RegExp {
   let source = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i]!;
@@ -348,7 +379,7 @@ function globToRegExp(glob: string): RegExp {
     }
   }
   // `**` matches any character, a newline included: a path may hold one.
-  return new RegExp(`^${source}$`, 's');
+  return new RegExp(`^${source}$`, insensitive ? 'si' : 's');
 }
 
 function describe(rule: Rule): string {

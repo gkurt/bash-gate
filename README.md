@@ -119,8 +119,10 @@ const policy: Policy = {
   in `env`), `~` globs match absolute paths under it, and the other way round. Another user's home (`~root`) may be
   anywhere. Relative globs (`src/**`, `../**`) also match paths from where the script starts, when `cwd` was given as
   an absolute path (and from its real path, with a filesystem). Without it, an absolute path may be anywhere against
-  the start, so it may match a deny or ask rule's relative glob. Deny and ask rules also match `.git` and `HEAD` in any
-  case, and `.git`'s Windows short name `GIT~1`, as a filesystem that ignores case takes them.
+  the start, so it may match a deny or ask rule's relative glob. Deny and ask rules match in any case, and `.git` by
+  its Windows short name `GIT~1`, as a filesystem that ignores case takes them. They also match a path as Windows
+  names the file: `\` as `/`, and a name without the dots, spaces or stream it ends in (`.git./config`,
+  `.git::$INDEX_ALLOCATION`). A path with a drive letter (`C:/…`) may be anywhere.
 - `effects`: `fs:read`, `fs:write`, `fs:delete`, `network`, `network:read`, `privilege`, `exec:arbitrary`,
   `exec:project`, `exec:file`, `exec:remote`, `exec:nested`, `shell-state`, `secrets:read`, `secrets:print`. `exec:nested` is git
   looking into repositories nested in its work tree that the analysis couldn't look for (see the filesystem below);

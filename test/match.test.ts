@@ -10,6 +10,11 @@ test.each<[string, string, Tri]>([
   ['git push', 'sudo git push origin main', 2],
   ['git push', '$tool push', 1],
   ['gh pr view|list', 'gh pr list', 2],
+  // A word git doesn't know may be an alias of any command.
+  ['git push', 'git -c alias.p=push p --force', 1],
+  ['git push', 'git p --force', 1],
+  ['git stash drop', 'git stash frob', 0],
+  ['gh pr merge', 'gh frob', 0],
 ])('%s matches `%s`: %p', (command, source, expected) => {
   const analysis = analyze(source, { cwd: '/repo' });
   const best = Math.max(0, ...analysis.invocations.map((invocation) => matchRule(deny(command), invocation, analysis)));
