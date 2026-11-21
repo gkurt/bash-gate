@@ -2778,6 +2778,11 @@ function finishKubectl(parsed: Parsed): void {
   const shows =
     parsed.options['--template'] !== undefined ||
     (output !== undefined && (output === true || output.kind === 'dynamic' || showsData.test(output.value)));
+  // A template or column file named in the format itself (`-o go-template-file=f`), printed as it is where it's plain text.
+  for (const format of parsed.options['--output'] ?? []) {
+    const file = format !== true && format.kind === 'static' ? /^[a-z-]*file=(.*)$/is.exec(format.value) : null;
+    if (file) parsed.reads.push({ kind: 'static', value: file[1]! });
+  }
   const raw = parsed.options['--raw']?.at(-1);
   // The path is sent decoded: `%73ecrets` is `secrets`.
   if (path === 'get' && raw !== undefined && (raw === true || raw.kind === 'dynamic' || /secrets|%/i.test(raw.value)))

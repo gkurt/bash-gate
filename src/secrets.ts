@@ -100,8 +100,9 @@ export function secretSuffix(end: string): boolean {
   const lower = end.toLowerCase().replaceAll('\\', '/');
   if (lower.includes('/')) {
     const name = lower.slice(lower.lastIndexOf('/') + 1);
-    // The directory may be any, but the name is known: `/.env`, `/.aws/credentials`, or nothing known of it (`/`).
-    return name === '' || secretFile(lower, false) || secretFile(`x${lower}`, false);
+    // The directory may be any, but the name is known: `/.env`, `/.aws/credentials`, or nothing known of it (`/`). A
+    // process's environment is under its number (`/proc/$$/environ`).
+    return name === '' || name === 'environ' || secretFile(lower, false) || secretFile(`x${lower}`, false);
   }
   return secretFile(`x${lower}`, false) || secretFile(`.env${lower}`, false) || examples.some((example) => example.at(-1)!.endsWith(lower));
 }
@@ -296,7 +297,7 @@ export function expandedNames(node: SyntaxNode): Expanded[] {
  */
 export function printsEnvironment(program: string | null, argv: Arg[], runs: boolean): boolean {
   const args = argv.slice(1);
-  const names = args.filter((arg) => arg.kind === 'dynamic' || !arg.value.startsWith('-'));
+  const names = args.filter((arg) => arg.kind === 'dynamic' || !/^[-+]/.test(arg.value));
   const named = (arg: Arg) => arg.kind === 'dynamic' || secretVariable(arg.value.split('=')[0]!);
   switch (program) {
     case 'printenv':
@@ -310,7 +311,12 @@ export function printsEnvironment(program: string | null, argv: Arg[], runs: boo
       // `-p` with other letters (`-px`, `-gp`) prints the names it's given too; `local -p` a caller's, inherited.
       const printing = (arg: Arg) => arg.kind === 'dynamic' || /^-\w*p/.test(arg.value);
       const prints = program === 'export' || args.some((arg) => arg.kind === 'dynamic' || /^-\w*[px]/.test(arg.value)) || args.length === 0;
-      return prints && (names.length === 0 || (args.some(printing) && names.some(named)));
+      // With no names, every variable is listed, or those with an attribute (`declare -g`, `declare +x`): only `-f`
+      // and `-F` list functions instead, and `local -` saves the options.
+      const lists = !args.some(
+        (arg) => arg.kind === 'static' && (/^-\w*[fF]/.test(arg.value) || (program === 'local' && arg.value === '-')),
+      );
+      return names.length === 0 ? program === 'export' || lists : prints && args.some(printing) && names.some(named);
     }
     case 'set':
       return args.length === 0;

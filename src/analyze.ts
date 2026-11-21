@@ -4328,6 +4328,11 @@ class Walker {
       // `HEAD:.env`, `:.env`, and a stage of the index, `:0:.env`.
       const revision = arg.value.replace(/^:[0-3]:/, ':');
       const revised = program === 'git' && revision.includes(':') ? revision.slice(revision.indexOf(':') + 1) : undefined;
+      // A pathspec, past its magic (`:(top).env`, `:!x`): a glob whose `*` matches dots and slashes (`.e*`).
+      const pathspec = program === 'git' ? arg.value.replace(/^:(\([^)]*\)|[!^/]+)/, '') : undefined;
+      if (pathspec !== undefined && (secretFile(pathspec, false) || (/[*?[\\]/.test(pathspec) && secretGlob(pathspec, true)))) return true;
+      // With no directory known, a process's environment by its own name (`cd /proc/$$ && cat environ`).
+      if (resolved === undefined && /(^|\/)environ$/.test(arg.value)) return true;
       return [arg.value, resolved, real, revised].some((path) => typeof path === 'string' && secretFile(path, short));
     };
     if (redirected.some((arg) => secret(arg))) return true;
@@ -4357,7 +4362,9 @@ class Walker {
     // A directory that holds credentials (`~/.ssh`, `~/.config`) is read whole by a program that reads it recursively.
     const directory = (arg: Arg) =>
       arg.kind === 'static' &&
-      [arg.value, resolvePath(call.cwd, arg.value, call.home)].some((path) => path !== undefined && secretDirectory(path));
+      [arg.value, resolvePath(call.cwd, arg.value, call.home)].some(
+        (path) => path !== undefined && (secretDirectory(path) || holdsHome(path, call.cwd, call.home)),
+      );
     return [...parsed.reads, ...parsed.positionals, ...config].some(
       (arg) => !copied(arg) && (secret(arg, program !== 'git') || directory(arg)),
     );
@@ -5588,6 +5595,19 @@ function numericValue(value: Value): boolean {
  * Whether a glob may match a file that holds secrets: the pattern Bash matches with, and each field it splits into, or,
  * with a part only known at run time, any name its known end allows (`$x*`).
  */
+/**
+ * Whether a resolved directory is HOME or holds it, where the dotfiles with credentials are (`~/.netrc`, `~/.ssh`): `~`,
+ * `/`, and with HOME unknown, anywhere above where the script is.
+ */
+function holdsHome(path: string, cwd: string | undefined, home: string | undefined): boolean {
+  if (path === '~' || path === '/') return true;
+  const root = home?.startsWith('/') ? resolvePath(undefined, home) : undefined;
+  if (root !== undefined) return path === root || root.startsWith(`${path}/`);
+  if (/^(\/home|\/Users|\/root)$/.test(path) || /^\.\.(\/\.\.)*$/.test(path)) return true;
+  const from = cwd?.startsWith('/') ? resolvePath(undefined, cwd) : undefined;
+  return from !== undefined && path.startsWith('/') && from.startsWith(`${path}/`);
+}
+
 /** What follows a tilde prefix `resolvePath` can't place (`~-`, `~+1`, `~2`, `~user`): `undefined` for `~`, `~+` and the rest. */
 function tildeRest(path: string): string | undefined {
   const tilde = /^~([^/]+)(.*)$/s.exec(path);
