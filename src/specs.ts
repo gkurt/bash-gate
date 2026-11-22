@@ -788,6 +788,15 @@ function finishPush(parsed: Parsed): void {
     else if (value.startsWith('+')) (parsed.options['--force'] ??= []).push(refspec);
     else if (value.startsWith(':')) (parsed.options['--delete'] ??= []).push(refspec);
   }
+  // Config given here may make it a mirror, or name the refspecs: `-c remote.origin.push=+main`.
+  for (const config of parsed.configs) {
+    const entry = config.kind === 'static' ? /^remote\.(?:.*\.)?(mirror|push)=(.*)$/is.exec(config.value) : undefined;
+    if (config.kind === 'dynamic') parsed.maybeOptions = true;
+    else if (entry?.[1]!.toLowerCase() === 'mirror' && !/^(false|no|off|0)$/i.test(entry[2]!))
+      (parsed.options['--mirror'] ??= []).push(config);
+    else if (entry?.[2]!.startsWith('+')) (parsed.options['--force'] ??= []).push(config);
+    else if (entry?.[2]!.startsWith(':')) (parsed.options['--delete'] ??= []).push(config);
+  }
 }
 
 /** Git config keys whose values git runs, or that change what or where it runs. */
@@ -976,7 +985,8 @@ const git: CommandSpec = {
     '--work-tree=',
     '--namespace=',
     '--attr-source=',
-    '--shallow-file=',
+    // A line of it that names no commit is printed in the error.
+    o('--shallow-file=', { role: 'read' }),
     '--super-prefix=',
     '-p --paginate',
     '-P --no-pager',
@@ -1132,7 +1142,16 @@ const git: CommandSpec = {
     },
     push: {
       abbreviations: true,
-      dryRun: { options: ['--dry-run'] },
+      // A dry run still reaches the repository and runs its receive-pack: one that isn't a remote by its name, or
+      // that config given here may place, is anywhere.
+      dryRun: {
+        options: ['--dry-run'],
+        keeps: (parsed) => {
+          const [repository] = parsed.positionals;
+          const named = repository === undefined || (repository.kind === 'static' && remoteName.test(repository.value));
+          return named && parsed.configs.length === 0 ? [] : ['network'];
+        },
+      },
       effects: ['network', 'exec:project'],
       options: opts(
         '-f --force',
@@ -1268,7 +1287,7 @@ const git: CommandSpec = {
         '-3 --theirs',
         '-m --merge',
         '--conflict=',
-        '--pathspec-from-file=',
+        o('--pathspec-from-file=', { role: 'read' }),
         '--pathspec-file-nul',
         '-q --quiet',
       ),
@@ -1415,6 +1434,8 @@ const git: CommandSpec = {
       abbreviations: true,
       effects: hooks,
       options: opts(
+        // They take the log's options for the commits they name, its output file included.
+        o('--output=', { role: 'write' }),
         '-n --no-commit',
         o('-e --edit', { effects: editor }),
         '--no-edit',

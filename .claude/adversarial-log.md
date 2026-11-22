@@ -1014,3 +1014,16 @@ Needs a decision: none.
 `MUTATION_RUNS=4000` failed once (seed 1601958098): `y=sort declare -r y; w=cat declare y=b; f() { cat $y; }; f` ran `cat sort`, and the analysis had `cat b`. A read-only name was a `sensitive-variable` finding ("later changes leave it as it is"), so the verdict asked, but the value wasn't followed and the generated tests don't excuse that finding.
 Confirmed and fixed: `State.frozen` holds each read-only name with the value it keeps (unknown for one local to a call, or made read-only on one branch only), and a lookup reads it first. `declare -r x=rm; x=echo; $x -rf /` is now deny, where it asked. The seed passes, and `test/sweeps/state.ts` stays at 0 uncovered.
 Costs: none (stricter only where a read-only name is reassigned).
+
+## Round 74: the git spec against git 2.54 (differential), 2026-11-22, see commit
+The reviewer (Opus) took `git <cmd> -h` for all 41 allowed subcommands and their second-level words, generated one case per option and `--no-` form (1814) and every abbreviation unique in real git (7543), and ran the candidates in sandbox repositories with local bare remotes and marker programs. It ran findings 1 to 5. 10 new escapes cases fail on fe72b9c.
+Confirmed and fixed:
+- `git cherry-pick --output=$HOME/.bashrc side`, `git revert --no-edit --output=.git/config HEAD` → allow with no write; both hand their arguments to the log's option parser and emptied the file. → `--output=` is a write for both.
+- `git --shallow-file ~/.git-credentials show`, `git --shallow-file .env status` → allow; git prints `fatal: bad shallow line: <first line>`. The option was known, with no role. → A read.
+- `git push -n /tmp/other.git HEAD:refs/heads/main`, `git push -n https://example.com/x main`, `git -c remote.origin.pushurl=… push -n origin` → allow as `network:read`; the dry run ran the target's `core.alternateRefsCommand` through receive-pack. → push's dry run keeps `network` unless the repository is a remote by its name and no config is given.
+- `git -c remote.origin.mirror=true push origin`, `-c remote.origin.push=+…`/`:…` → ask where `--mirror` and `+refspec` are denied (S4); they deleted and forced on a local remote. → `finishPush` reads those keys from `-c` as the options.
+- `git checkout --pathspec-from-file=.env` had no read (the verdict already asked). → A read.
+Rejected or left: `git cat-file --batch <<< HEAD:.env`, `git show --stdin` print a committed `.env` named on standard input; `git log -p` already prints everything committed. Every abbreviation resolved as git does or more strictly.
+Costs: `git -c <any config> push -n` asks. No everyday verdict moved.
+Needs a decision:
+- `fetch.prune=true` or `remote.origin.prune=true` in the repository's own config makes `git fetch origin 'refs/heads/*:refs/heads/*'` delete local branches with no `--prune` on the command line (unconfirmed; `finishRemoteRead` reads the option only). Reading it needs the repository's config in the spec's finish, which has none today.
