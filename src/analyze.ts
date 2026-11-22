@@ -1570,6 +1570,15 @@ class Walker {
         const variable = node.descriptor.name;
         state.vars.set(variable, this.assigned(variable, { kind: 'dynamic', numeric: true }, state, ctx, this.at(ctx, state, node), true));
       }
+      if (node.type === 'HereDoc' && !node.delimiter?.quoted && node.body.parts?.some((part) => part.type !== 'Literal')) {
+        // Bash joins the body's lines before it reads anything in them, quotes included: `$(cat '.en\⏎v')` reads
+        // `.env`. The parser kept the line break in the quotes, so the text Bash reads is walked instead.
+        const text = hereDocLines(node.body.text, node.operator === '<<-');
+        if (text !== node.body.text) {
+          this.expansions(text, state, ctx, this.at(ctx, state, node.body), 'here-document');
+          return forEachChild(node, (child) => child !== node.body && visit(child, ctx));
+        }
+      }
       if (node.type === 'Assignment' && node.index) this.arithmeticWord(node.index, state, ctx, true);
       if (node.type === 'Assignment' && node.value.type === 'ArrayValue') {
         // `a=([i]=v)`: the subscript is arithmetic, as in `a[i]=v`.
@@ -2483,7 +2492,12 @@ class Walker {
         const own = args.at(-1) === appended ? args.slice(0, -1) : args;
         const text = joinStatic(values[0] === '--' ? own.slice(1) : own);
         if (text === undefined || own !== args) this.finding(ctx, 'dynamic-script', 'eval runs a string only known at run time', call.span);
-        if (text !== undefined) this.code(text, state, ctx, call, 'eval');
+        // Its redirections are opened first, with no code or empty code too (`eval >f`), and the code runs with them,
+        // as a group's does: `eval 'echo x' >f` writes f, and `eval cat <.env` prints it.
+        if (call.writes.length > 0 || call.reads.length > 0)
+          this.emit(ctx, call, ':', 'builtin', [{ kind: 'static', value: ':' }], emptyParsed());
+        const files = { writes: [...ctx.writes, ...call.writes], reads: [...ctx.reads, ...call.reads] };
+        if (text !== undefined) this.code(text, state, ctx, call, 'eval', false, false, files);
         return;
       }
       case '.':
@@ -4260,9 +4274,19 @@ class Walker {
 
   /**
    * Code in a string (`bash -c`, `eval`, `trap`, an alias): parsed and walked in `state`. `late` when Bash runs it as a
-   * substitution (`compgen -C`): see `Context`.
+   * substitution (`compgen -C`): see `Context`. `files` are the files each command in it has open, which only code
+   * the shell runs itself (`eval`) inherits from the command that runs it.
    */
-  code(text: string, state: State, ctx: Context, call: Call, label: string, open = false, late = false): void {
+  code(
+    text: string,
+    state: State,
+    ctx: Context,
+    call: Call,
+    label: string,
+    open = false,
+    late = false,
+    files: { writes: Arg[]; reads: Arg[] } = { writes: [], reads: [] },
+  ): void {
     if (ctx.depth >= this.maxDepth)
       return this.finding(ctx, 'too-deep', `Code nests deeper than the analysis follows (${label})`, call.span);
     if (opensOutputs.test(text)) this.outputsRead = true;
@@ -4272,8 +4296,8 @@ class Walker {
       outer: call.span,
       nesting: [...ctx.nesting, label],
       depth: ctx.depth + 1,
-      writes: [],
-      reads: [],
+      writes: files.writes,
+      reads: files.reads,
       open: ctx.open || open,
       late,
       quoted: false,
@@ -5449,6 +5473,15 @@ function decodePrompt(text: string): { text: string; dynamic: boolean } {
     return escape;
   });
   return { text: decoded, dynamic };
+}
+
+/**
+ * A here-document's body as Bash reads it when its delimiter is unquoted: lines joined where a backslash that no other
+ * backslash escapes ends one, then with `<<-`, each joined line's leading tabs removed.
+ */
+function hereDocLines(text: string, stripTabs: boolean): string {
+  const joined = text.replaceAll(/\\([\s\S])/g, (escape, char: string) => (char === '\n' ? '' : escape));
+  return stripTabs ? joined.replaceAll(/^\t+/gm, '') : joined;
 }
 
 /** Whether `node` is an expansion that's never closed, which the parser accepts without an error in a here-document. */

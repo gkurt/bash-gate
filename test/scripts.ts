@@ -213,4 +213,6 @@ export const hiding = [
   "set -o history\nhistory -s 'cat fc'\nfc -s cat",
   "set -H -o history; history -s 'cat bang'\n!!",
   "set +B; cat {a,b}; /bin/bash +B -c 'ls {c,d}'",
+  "eval 'ls a' > out1; eval > out2; eval '' 2> out3; builtin eval 'cat' < out1 >> out4",
+  "cat <<EOF\n$(cat $'jo\\\nined' 'b\\\\\nc' 'd\\\\\\\ne') `ls 'r\\\ns'`\nEOF\ncat <<-EOF\n\t$(sort 't\n\tab' 'x\\\n\ty')\n\tEOF",
 ];

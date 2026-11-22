@@ -1,0 +1,54 @@
+# The generated tests at many times CI's counts, and the sweeps against real Bash, on fresh seeds every night: single
+# failures at these counts are what the defaults miss. A failure prints its seed (and fast-check's path) to replay it
+# locally, as AGENTS.md says.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun i --frozen-lockfile
+      - run: bun test --timeout 3000000
+        env:
+          PROPERTY_RUNS: 20000
+          BASH_RUNS: 4000
+          MUTATION_RUNS: 5000
+          WRAPPED_RUNS: 4000
+          TRACE_RUNS: 2000
+      - run: sudo "$(command -v bun)" test --timeout 3000000 test/trace.test.ts
+        env:
+          TRACE_RUNS: 2000
+
+  sweeps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sweep: aliases
+            count: 30000
+          - sweep: words
+            count: 50000
+          - sweep: state
+            count: 10000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun i --frozen-lockfile
+      - name: bun test/sweeps/${{ matrix.sweep }}.ts ${{ matrix.count }} <seed>
+        run: |
+          seed=$(( ${{ github.run_id }} % 1000000007 ))
+          echo "seed $seed"
+          bun test/sweeps/${{ matrix.sweep }}.ts ${{ matrix.count }} "$seed"

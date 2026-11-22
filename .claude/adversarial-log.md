@@ -1069,3 +1069,11 @@ The user chose the recommended fixes. 9 new escapes cases; one existing case mov
 Costs: `git add .env`, `git add "$f"` with a name only known at run time, and `git stash -u` ask. No everyday verdict moved.
 Left: `git add -f .` and `git add -A` name no secret and still put an ignored or unignored `.env` in the index. A `bunfig.toml` `run.shell = "bun"` isn't read, and bun's shell is its default on Windows.
 Still open from this loop: `git checkout`/`git merge` bringing in `.claude/settings.json` or `.mcp.json`; `fetch.prune` in the repository's config (unconfirmed). Neither has a recommendation yet.
+
+## Differential run F: the first pass at the nightly fuzz counts, 2026-11-23, see commit
+Setting up `.github/workflows/fuzz.yml`, its counts (`PROPERTY_RUNS=20000 BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000`) were run once in WSL (about 7.5 minutes; the sweeps at 3000 take seconds to a minute, so the workflow runs them at 10000 to 50000). "mutated scripts" failed twice.
+Confirmed and fixed:
+- Seed 396230582: `f1 <<EOF` with `$(command cat $'<<D\⏎a')` in its body ran `cat <<Da`. With its delimiter unquoted, Bash joins a here-document's lines at an unescaped backslash and newline before it reads anything, quotes included, and `<<-` removes each joined line's tabs after; the parser kept the break inside quotes. `cat <<EOF` / `$(cat $'.en\⏎v')` / `EOF` → allow, reading `.env`; `$(git 'pu\⏎sh' --force origin main)` → ask where it's deny. → The body's text as Bash reads it (`hereDocLines`) is walked instead of the parsed body when they differ. The parser already joins lines to find the delimiter, and `bash <<EOF` stdin code already had them joined.
+- The same seed after `test/scripts.ts` changed: `set -f; eval&> "cat a; ls b"` wrote a file no invocation writes. `eval` returned before anything was recorded, so its redirections were dropped: `eval 'echo x' > .git/hooks/pre-commit`, `eval > ~/.bashrc`, `builtin eval "" 2> .git/config`, `eval cat < .env` → allow. → Opened as a group's are (a `:` invocation holds them), and `code()` hands them to the commands in eval's code.
+9 new escapes cases fail on 4d6dfa5. The nightly counts pass after both, and so does the trace test as root.
+Costs: none. No everyday verdict moved.
