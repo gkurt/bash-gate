@@ -282,6 +282,8 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ["watch 'rm -rf /'", 'deny', 'watch runs its arguments as shell code'],
   ["ssh host 'rm -rf /'", 'deny', 'ssh runs its command remotely'],
   ['bash -c "$x"', 'ask', 'bash -c with code only known at run time'],
+  ['compgen -C eval "rm -rf /"', 'ask', 'a callback that is eval, which evaluates the word compgen hands it'],
+  ["compgen -Ceval 'echo hi > ~/.bashrc'", 'ask', 'the same, the option and its value in one word'],
   ["bash -c - 'rm -rf /'", 'deny', 'a lone dash before the code, which ends the options'],
   ["sh -ec - 'rm -rf /'", 'deny', 'the same for sh, after bundled options'],
   ["bash -c -x - 'rm -rf /'", 'deny', 'the same, with an option after -c'],

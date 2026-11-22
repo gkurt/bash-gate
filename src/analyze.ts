@@ -2412,7 +2412,8 @@ class Walker {
   }
 
   builtin(name: string, argv: Arg[], state: State, ctx: Context, call: Call): void {
-    const args = argv.slice(1);
+    // A callback's arguments reach a builtin as they do a program: `compgen -C eval 'code'` evaluates the word.
+    const args = this.withAppended(argv.slice(1), ctx, call);
     const values = args.map((arg) => (arg.kind === 'static' ? arg.value : undefined));
     const effects: Effect[] = [];
     const historyWrites: Arg[] = [];
@@ -2478,9 +2479,11 @@ class Walker {
         return this.dispatch(words, state, ctx, { ...call, command: undefined });
       }
       case 'eval': {
-        const text = joinStatic(values[0] === '--' ? args.slice(1) : args);
-        if (text === undefined) this.finding(ctx, 'dynamic-script', 'eval runs a string only known at run time', call.span);
-        else this.code(text, state, ctx, call, 'eval');
+        // What a callback appends is code too, after the words written, which are walked as they are.
+        const own = args.at(-1) === appended ? args.slice(0, -1) : args;
+        const text = joinStatic(values[0] === '--' ? own.slice(1) : own);
+        if (text === undefined || own !== args) this.finding(ctx, 'dynamic-script', 'eval runs a string only known at run time', call.span);
+        if (text !== undefined) this.code(text, state, ctx, call, 'eval');
         return;
       }
       case '.':

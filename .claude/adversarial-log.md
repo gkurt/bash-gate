@@ -1027,3 +1027,8 @@ Rejected or left: `git cat-file --batch <<< HEAD:.env`, `git show --stdin` print
 Costs: `git -c <any config> push -n` asks. No everyday verdict moved.
 Needs a decision:
 - `fetch.prune=true` or `remote.origin.prune=true` in the repository's own config makes `git fetch origin 'refs/heads/*:refs/heads/*'` delete local branches with no `--prune` on the command line (unconfirmed; `finishRemoteRead` reads the option only). Reading it needs the repository's config in the spec's finish, which has none today.
+
+## Differential run E: the generated tests once more on the final code, 2026-11-22, see commit
+`MUTATION_RUNS=5000` failed once (seed 1512335559): `compgen '-'Ceval "cat a;> ls b" 'ls -1' x` wrote a file `ls` that no invocation writes. compgen runs its `-C` command with the word appended, so `eval` evaluated it; the analysis walked `eval` with no arguments. The verdict asked (compgen isn't allowed), with no finding.
+Confirmed and fixed: `builtin()` takes a callback's appended arguments as programs do (`withAppended`), and `eval` with them is a `dynamic-script` finding, its written words still walked (`git -c "core.pager=eval 'rm -rf /'" log` stays deny). The seed passes.
+Costs: a builtin in code that runs with arguments appended (a git shell alias, `mapfile -C`) is read with a word only known at run time after it.
