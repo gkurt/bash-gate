@@ -988,3 +988,11 @@ Confirmed and fixed:
 What held up: everything else listed above.
 Costs: none.
 Needs a decision: none.
+
+## Differential run C: shell state and dispatch against Bash 5.2, 2026-11-22, see commit
+An Opus agent wrote a sweep (`statesweep.ts`, kept outside the repo): random scripts over variables, attributes, scoping, functions, `command`/`builtin`/`exec`, `enable`, `hash`, control flow, traps, `eval`, `getopts`, `read` and `mapfile`, with stub programs on PATH that log their argv, compared through `covers()`. I re-ran it on fresh seeds (0 uncovered in 2100 compared cases) with the WSL suite. 2 new escapes cases fail on e1cfe39.
+Confirmed and fixed:
+- `x=rm; unset -n x; $x -rf /` → the analysis had `x` unset (so an empty command); Bash leaves a variable that isn't a nameref as it is, and never falls back to a function. → `unset -n` skips a name that can't be a nameref.
+- `x=echo; export +i x=rm; $x -rf /` → the analysis took `+i` for an option it didn't know, after which nothing changes, and ran `echo`; Bash refuses `+i` as a name and goes on to assign and export the rest. `export +x x` was read as un-exporting. → For `export` and `readonly` only `-` words are options.
+What held up: everything else in the generator's space, over about 20,000 compared stub runs. 52–84% of cases have a finding (mostly `dynamic-command`) and aren't compared.
+Costs: none.

@@ -2672,10 +2672,12 @@ class Walker {
       case 'readonly': {
         // Outside a function, `local` is an error that changes nothing.
         if (name === 'local' && ctx.calls.length === 0) break;
-        // Options end at the first name, as getopt reads them, and one Bash doesn't know changes nothing.
-        const end = values.findIndex((value) => value === undefined || value === '--' || !/^[-+]./.test(value));
+        // Options end at the first name, as getopt reads them, and one Bash doesn't know changes nothing. `export` and
+        // `readonly` take no `+` options: `export +i x=1` refuses `+i` as a name and goes on to export x.
+        const marks = name === 'export' || name === 'readonly' ? /^-./ : /^[-+]./;
+        const end = values.findIndex((value) => value === undefined || value === '--' || !marks.test(value));
         const options = end === -1 ? values : values.slice(0, end);
-        const known = name === 'export' || name === 'readonly' ? /^[-+][aAfnp]+$/ : /^[-+][aAfFgiIlnprtuxc]+$/;
+        const known = name === 'export' || name === 'readonly' ? /^-[aAfnp]+$/ : /^[-+][aAfFgiIlnprtuxc]+$/;
         if (!options.every((option) => known.test(option!))) break;
         const unknown = end === -1 ? undefined : args[end];
         if (unknown?.kind === 'dynamic' && /^([-+]|$)/.test(unknown.prefix)) {
@@ -2898,7 +2900,9 @@ class Walker {
             state.maybeExportedFunctions.delete(value);
             continue;
           }
-          if (!variablesOnly) maybeFunction(value);
+          // -n unsets a nameref itself, and leaves any other variable, or function, as it is.
+          if (refsThemselves && !state.refs.has(value)) continue;
+          if (!variablesOnly && !refsThemselves) maybeFunction(value);
           if (refsThemselves) state.refs.delete(value);
           else if (state.refs.has(value))
             this.anyVariable(state, ctx, call, `${value} may be a nameref: unsetting it unsets another variable`);

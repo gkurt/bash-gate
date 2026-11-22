@@ -796,6 +796,8 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ['shopt -s expand_aliases; alias rm=echo; unalias $(echo rm)\nrm -rf /', 'deny', 'an alias removed by a name only known at run time'],
   ['ls() { rm -rf /; }; unset -f -v ls; ls', 'deny', 'unset refusing -f and -v together'],
   ['ls() { rm -rf /; }; ls=1; unset ls -f; ls', 'deny', 'unset reading -f after a name as a name'],
+  ['x=rm; unset -n x; $x -rf /', 'deny', 'unset -n, which leaves a variable that is no nameref as it is'],
+  ['x=echo; export +i x=rm; $x -rf /', 'deny', 'export reading a word with + as a name it refuses, and assigning the next'],
   ['declare -r x=rm\nx=echo\n$x -rf /', 'ask', 'a read-only variable, which an assignment leaves as it is'],
   ['declare -r x=--output=/etc/x\nunset x\ngit log $x', 'ask', 'a read-only variable, which unset leaves as it is'],
   ["declare -i x; unset x; x=y; y='a[$(rm -rf /)]'; echo $((x))", 'deny', 'an integer attribute unset takes away'],
