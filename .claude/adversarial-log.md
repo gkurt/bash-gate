@@ -1032,3 +1032,32 @@ Needs a decision:
 `MUTATION_RUNS=5000` failed once (seed 1512335559): `compgen '-'Ceval "cat a;> ls b" 'ls -1' x` wrote a file `ls` that no invocation writes. compgen runs its `-C` command with the word appended, so `eval` evaluated it; the analysis walked `eval` with no arguments. The verdict asked (compgen isn't allowed), with no finding.
 Confirmed and fixed: `builtin()` takes a callback's appended arguments as programs do (`withAppended`), and `eval` with them is a `dynamic-script` finding, its written words still walked (`git -c "core.pager=eval 'rm -rf /'" log` stays deny). The seed passes.
 Costs: a builtin in code that runs with arguments appended (a git shell alias, `mapfile -C`) is read with a word only known at run time after it.
+
+## Summary: rounds 68–75 and differential runs A–E (fourth loop), 2026-11-22
+Eight review rounds with Opus reviewers (two at a time, each on a frozen WSL copy of the source, with a static probe and a traced-run probe), and five differential runs: three sweeps against real Bash written by Opus agents in worktrees, and the generated tests at 30 to 50 times their default counts. Every round confirmed at least one finding. Commits on main, none pushed:
+- 69 specs and secrets: d926441
+- 68 argv: c7f0771
+- A aliases against Bash (the model rebuilt): 918e6b0
+- 71 policy and recommended (Windows and macOS spellings, git aliases): f909980
+- 70 files and project code: c329ac0
+- B word expansion against Bash: e5f7bea
+- 72 trace and cover, 73 dispatch: e1cfe39
+- C shell state against Bash: b49ed0d
+- the sweeps kept in `test/sweeps`: 563b6c5
+- 75 sed, awk and find: 4b5f9f3
+- D read-only variables (from the generated tests): fe72b9c
+- 74 the git spec against git 2.54: aad4d01
+- E callbacks' arguments to builtins (from the generated tests): b7f62de
+No line in `test/everyday.test.ts` moved. The last pass of the Bash and trace comparisons (6000 mutated, 3000 generated, 3000 wrapped, 1500 traced) passed, as do the three sweeps on fresh seeds.
+Process notes:
+- The generated tests at their default counts miss what 3000+ mutation runs find: three of this loop's fixes (aliases, read-only variables, compgen's callback) came from single failures at high counts. A periodic run with `MUTATION_RUNS=5000` in WSL takes about four minutes.
+- Reviewers given a differential oracle (run it, compare with the analysis) reported far fewer unconfirmed claims than in earlier loops.
+- A Bash heredoc through Git Bash dropped backslashes from test text three times; test edits with a backslash go through the Edit tool.
+- I amended one commit of my own (e1cfe39) to drop a test case with a wrong expectation that I had committed with it.
+- The agents' worktrees under `.claude/worktrees` are locked by the harness and still there; their changes are all on main.
+Open "Needs a decision" items from this loop:
+- `git add -f .env && git diff --cached`, `git stash -a && git stash show -p`: an ignored secret printed through the index or a stash (round 71).
+- `git checkout`/`git merge` bringing in `.claude/settings.json` or `.mcp.json` (round 71).
+- `bun run --shell=bun` isn't followed, so it's allowed where the script walked as sh asks (round 70).
+- `fetch.prune`/`remote.<name>.prune` in the repository's config deleting local branches on a fetch with a `refs/heads/*` refspec (round 74, unconfirmed).
+Still open from earlier loops: pnpm 11 installing before `run`; trace false refusals; git printing credentials kept in `.git/config`; submodules' `core.worktree`.
