@@ -80,11 +80,12 @@ const shell: CommandSpec = {
     o('--rcfile= --init-file=', { role: 'read', effects: ['exec:file'] }),
   ),
   finish(parsed) {
-    const [first] = parsed.positionals;
-    // A lone `-` ends the options, like `--`: the script file is the word after it, if any.
-    const [file] = first?.kind === 'static' && first.value === '-' ? parsed.positionals.slice(1) : parsed.positionals;
+    // A lone `-` ends the options, like `--`: the code or the script file is the word after it, if any.
+    const [dash] = parsed.positionals;
+    if (dash?.kind === 'static' && dash.value === '-') parsed.positionals.shift();
+    const [file] = parsed.positionals;
     if (parsed.options['-c']) {
-      if (first) parsed.scripts.push(first);
+      if (file) parsed.scripts.push(file);
     } else if (parsed.maybeOptions) {
       // A word only known at run time may be -c, which makes the first positional after it code.
       parsed.scripts.push(...parsed.positionals);

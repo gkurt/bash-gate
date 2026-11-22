@@ -55,14 +55,22 @@ function predicts(invocation: Invocation, argv: string[], anyProgram: boolean): 
   return matches([head, ...rest], argv, invocation.open);
 }
 
+/** The positions in `words` each prefix of the pattern may reach, a step at a time: no backtracking over split words. */
 function matches(pattern: Arg[], words: string[], open: boolean): boolean {
-  const [arg, ...rest] = pattern;
-  if (!arg) return open || words.length === 0;
-  if (arg.kind === 'dynamic' && arg.split) return words.some((_, i) => matches(rest, words.slice(i), open)) || matches(rest, [], open);
-  const [word, ...after] = words;
-  if (word === undefined) return false;
-  if (arg.kind === 'static' ? arg.value !== word : !word.startsWith(arg.prefix)) return false;
-  return matches(rest, after, open);
+  let reached = Array.from({ length: words.length + 1 }, () => false);
+  reached[0] = true;
+  for (const arg of pattern) {
+    const next = Array.from({ length: words.length + 1 }, () => false);
+    if (arg.kind === 'dynamic' && arg.split) {
+      const first = reached.indexOf(true);
+      if (first !== -1) next.fill(true, first);
+    } else {
+      for (const [i, word] of words.entries())
+        if (reached[i] && (arg.kind === 'static' ? arg.value === word : word.startsWith(arg.prefix))) next[i + 1] = true;
+    }
+    reached = next;
+  }
+  return open ? reached.includes(true) : reached[words.length]!;
 }
 
 function sameList(a: string[], b: string[]): boolean {

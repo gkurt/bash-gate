@@ -1362,3 +1362,18 @@ describe('a program the analysis leaves unknown covers only its own call', () =>
     ['hash -p "$P" find; find . -name x', ['anything', '.', '-name', 'x']],
   ] as const)('%s still covers its own call', (source, argv) => expect(covers(analyze(source), [...argv])).toBe(true));
 });
+
+test('words that may split are matched without backtracking', () => {
+  const split = analyze(`x=$(cat f); if false; then /usr/bin/true ${'$x '.repeat(14)}Z; fi`);
+  const words = Array.from({ length: 60 }, () => 'a');
+  const started = Date.now();
+  expect(covers(split, ['true', ...words])).toBe(false);
+  expect(covers(split, ['true', ...words, 'Z'])).toBe(true);
+  expect(covers(split, ['true', 'Z'])).toBe(true);
+  expect(Date.now() - started).toBeLessThan(1000);
+  const mixed = analyze('x=$(cat f); /usr/bin/true a $x b "$x" c');
+  expect(covers(mixed, ['true', 'a', 'b', 'q', 'c'])).toBe(true);
+  expect(covers(mixed, ['true', 'a', '1', '2', 'b', 'q', 'c'])).toBe(true);
+  expect(covers(mixed, ['true', 'a', 'b', 'c'])).toBe(false);
+  expect(covers(mixed, ['true', 'a', 'b', 'q', 'c', 'd'])).toBe(false);
+});

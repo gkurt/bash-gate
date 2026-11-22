@@ -88,6 +88,9 @@ export async function run(source: string, options: RunOptions = {}): Promise<Run
     const child = spawn(supervisor, [address, systemBash(), '--noprofile', '--norc', '-c', source], {
       cwd,
       env,
+      // A session of its own: a script that stops its process group (`kill -STOP 0`, `suspend -f`) doesn't stop this
+      // process, whose timeout still ends the run.
+      detached: true,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
     child.stdin?.end(input);

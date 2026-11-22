@@ -971,3 +971,20 @@ Confirmed and fixed (none could move a `recommended` verdict that the agent or I
 What held up: quoting, braces, plain `$v`, default-IFS splitting and assignment values, over 2000 cases a seed. Parameter operators, positionals, array elements, arithmetic and loop variables are all dynamic in the analysis, so 94–96% of the full space is skipped rather than compared.
 Noted: a quoted `'~/x'` is the same static `~/x` as the unquoted one, so paths place it under HOME where Bash means `./~/x`. It over-approximates toward HOME.
 Costs: none on verdicts.
+
+## Round 72: src/trace/ and src/cover.ts (eighth pass, differential), 2026-11-22, see commit
+The reviewer (Opus) ran everything under the tracer in enforce and trace mode: wrappers, dynamic arguments to wrappers, replace strings, renamed programs, detached and backgrounded processes against the timeout, 131071-byte arguments, 200,001-argument execs and `xargs -P 64`. No exec got past enforce mode and no `covered=true` was wrong.
+Confirmed and fixed:
+- `x=$(cat f); if false; then /usr/bin/true $x …(11 times) Z; fi; /usr/bin/true a …(40 times)` → allow, and `run()` in enforce mode didn't return within 90 s with a 2 s `timeout`: `matches()` in `cover.ts` backtracked over every way to share the words among the split arguments, synchronously in the socket handler, so the timer never ran. The traced tree stayed held at its exec (fail closed), but the gate hung (S5). → `matches()` is one pass per pattern word over the set of positions reached. I re-ran the reviewer's script: 11 ms.
+- A script that stops its process group (`kill -STOP 0`, `suspend -f`; seen by this reviewer and round 73's) stopped the supervisor and the Node process with it, timeout and all. Both commands ask under `recommended`. → `run()` spawns the supervisor detached, in a session of its own; the timeout then kills it and EXITKILL the tree. A trace test pins it.
+Rejected or left (hardening, no finding): `/dev/fd/N` paths resolved in the gate's own process; the cached supervisor binary under `~/.cache/bash-gate` trusted by its name.
+Costs: none.
+Needs a decision: none.
+
+## Round 73: dispatch, wrappers and code in strings (tenth pass, differential), 2026-11-22, see commit
+The reviewer (Opus) generated about 600 random compositions of wrappers and code in strings, two to four levels deep with harmless leaves, and ran them under the tracer looking for `covered=false`, plus targeted batches: 60 trap reset forms, 52 `env -S` cases, about 140 arithmetic and subscript evaluations through builtins, history and completion callbacks, POSIX-mode lookup, `exec` forms, 80 wrapper option forms, 52 xargs input cases, 77 sed `e` forms, 46 awk forms, and 200 permutations of shell options.
+Confirmed and fixed:
+- `bash -c - 'rm -rf /'` (also `sh -ec - …`, `bash -c -x - …`, under `find -exec` and `env -S`) → ask with a program named `-` and no `rm`, where the plain form is deny (S1, S4). The tracer showed `sort`, `id` and `ls` as `covered=false`. The shell spec skipped a lone `-` for a script file but not for `-c`'s code. → `shell.finish` drops the dash from the positionals, so the code and its `$0` are the words after it.
+What held up: everything else listed above.
+Costs: none.
+Needs a decision: none.

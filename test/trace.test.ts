@@ -195,6 +195,12 @@ while os.waitpid(sub, os.WNOHANG) == (0, 0):
     expect(result.stdout).toBe('');
   });
 
+  test('a script that stops its own process group is ended by the timeout', async () => {
+    const result = await run('echo before; kill -STOP 0; echo after', options({ mode: 'trace', timeout: 1_500 }));
+    expect(result.timedOut).toBe(true);
+    expect(result.stdout).toBe('before\n');
+  });
+
   test.skipIf(!python)('a process started with CLONE_UNTRACED, which nothing would stop or wait for, is refused', async () => {
     const clone = 'import ctypes, os; pid = ctypes.CDLL(None, use_errno=True).syscall(56, 0x00800000 | 17, 0, 0, 0, 0)';
     const result = await run(`python3 -c '${clone}; print(os.strerror(ctypes.get_errno()) if pid < 0 else pid)'`, options());
