@@ -198,9 +198,12 @@ function resolvePart(part: WordPart | DoubleQuotedChild, lookup: Lookup, quoted:
       return [[{ kind: 'text', value: part.value, split: false, ...(quoted ? {} : { pattern: unescaped(part.text) }) }]];
     case 'SingleQuoted':
       return [[{ kind: 'text', value: part.value, split: false }]];
-    case 'AnsiCQuoted':
-      if (undecodable(part)) return [[{ kind: 'dynamic', reason: 'variable', split: false }]];
-      return [[{ kind: 'text', value: ansiC(part), split: false }]];
+    case 'AnsiCQuoted': {
+      // Bytes that aren't UTF-8 (`\xff`, `\377`) Bash passes as they are, where a string holds U+FFFD for each.
+      const value = ansiC(part);
+      if (undecodable(part) || value.includes('�')) return [[{ kind: 'dynamic', reason: 'variable', split: false }]];
+      return [[{ kind: 'text', value, split: false }]];
+    }
     case 'DoubleQuoted':
     case 'LocaleString': {
       const segments: Segment[] = [{ kind: 'text', value: '', split: false }];
@@ -450,6 +453,11 @@ function ansiC(part: AnsiCQuotedPart): string {
   let start = 0;
   for (let i = 0; i < inner.length; i++) {
     if (inner[i] !== '\\') continue;
+    // `\c` makes a control character of what follows, a backslash too (or two: `\c\\`): `\c\x{41}` is one and `x{41}`.
+    if (inner[i + 1] === 'c') {
+      i += inner.startsWith('\\\\', i + 2) ? 3 : 2;
+      continue;
+    }
     if (inner[i + 1] === '\n') {
       escaped += `${inner.slice(start, i)}\\\\`;
       start = i + 1;
@@ -486,12 +494,18 @@ function outOfRange(inner: string, i: number): number | undefined {
   return value > 0x10ffff ? value : undefined;
 }
 
-/** Whether `$'…'` holds a `\U` Bash writes bytes of its own for (below 0x80000000; above, it drops it). */
+/**
+ * Whether `$'…'` holds a `\u` or `\U` past ASCII below 0x80000000 (above, Bash drops it). Bash writes those in the
+ * locale's encoding when it can convert them, and as the escape's text when it can't, which the locale alone doesn't
+ * settle: `$'é'` is `é` in one clean Bash and `é` in another.
+ */
 function undecodable(part: AnsiCQuotedPart): boolean {
   const inner = part.text.slice(2, -1);
   for (let i = 0; i < inner.length; i++) {
     if (inner[i] !== '\\') continue;
-    if ((outOfRange(inner, i) ?? 0x80000000) < 0x80000000) return true;
+    const hex = /^u([0-9A-Fa-f]{1,4})|^U([0-9A-Fa-f]{1,8})/.exec(inner.slice(i + 1));
+    const value = hex ? Number.parseInt(hex[1] ?? hex[2]!, 16) : 0;
+    if (value >= 0x80 && value < 0x80000000) return true;
     i++;
   }
   return false;

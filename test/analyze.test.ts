@@ -56,6 +56,11 @@ describe('words', () => {
     expect(date!.program).toBe('date');
     expect(values(echo!.argv)).toEqual(['echo', '<glob>', '<positional>', '<substitution>']);
   });
+
+  test("$'…': \\c takes the backslash after it, and what isn't ASCII or UTF-8 is only known at run time", () => {
+    expect(values(only("echo $'\\c\\x{41}' $'\\c\\\\x' $'\\x{41}\\u0041\\xc3\\xa9'").argv)).toEqual(['echo', '\x1cx{41}', '\x1cx', 'AAé']);
+    expect(values(only("echo $'\\u00e9' $'\\U0001F600' $'\\xff' $'\\377'").argv)).toEqual(['echo', ...Array(4).fill('<variable>')]);
+  });
 });
 
 describe('options', () => {
@@ -1336,6 +1341,7 @@ describe('a tilde in a word shaped like an assignment', () => {
   test.each([
     ['echo a=~/a', ['static', 'dynamic']],
     ['echo A_1=x:~/b', ['static', 'dynamic']],
+    ['echo a=\'q\':~/b a="$x":~ b=~x=~:~', ['static', 'dynamic', 'dynamic', 'dynamic']],
     ['declare x=a:~/b; echo "$x"', ['static', 'dynamic']],
     ['echo core.x=~/a "a=~/b"', ['static', 'static', 'static']],
   ] as const)('%s', (source, kinds) => expect(argv(source)).toEqual([...kinds]));

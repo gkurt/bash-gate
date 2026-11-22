@@ -5044,8 +5044,11 @@ function argument(item: Command['suffix'][number], lookup: Lookup): Arg[] {
   return [value.kind === 'static' ? { kind: 'static', value: prefix + value.value } : dynamicArg(item.text, 'variable', false, prefix)];
 }
 
-/** A word shaped like an assignment with an unquoted tilde after its `=` or a `:` (`a=~/x`, `PATH=a:~/bin`). */
-const assignedTilde = /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=([^:'"\\]*:)*~/;
+/**
+ * A word shaped like an assignment with a tilde after its `=` or a `:` (`a=~/x`, `PATH=a:~/bin`), whatever comes
+ * between: `a='q':~` and `a="$v":~` expand theirs too.
+ */
+const assignedTilde = /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=(.*:)?~/s;
 
 function assignmentValue(assignment: Assignment, lookup: Lookup): Value {
   if (assignment.value.type === 'ArrayValue' || assignment.append || assignment.index) return { kind: 'dynamic' };

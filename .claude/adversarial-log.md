@@ -960,3 +960,14 @@ Costs: setting those variables asks. pnpm with the shell emulator asks. No every
 Needs a decision:
 - `bun run --shell=bun <script>` (and a `bunfig.toml` `run.shell = "bun"`) isn't followed, so it's allowed where the same script walked as sh asks. Making it `exec:arbitrary` would fail closed; every bun script run asks on Windows, where bun's shell is the default. My recommendation: `exec:arbitrary` when `--shell=bun` is given, and leave the default alone.
 - A project `.npmrc` `node-options=--require /elsewhere/x.js` (pnpm's `nodeOptions`) isn't read (open since round 62).
+
+## Differential run B: word expansion against Bash 5.2, 2026-11-22, see commit
+An Opus agent wrote a sweep (`wordsweep.ts`, kept outside the repo): random words in twelve stages (quoting, braces, `$'…'` escapes, tildes, parameter operators, positionals, arrays, splitting and IFS, arithmetic, assignment values, statements with side effects, shell options), run as `/usr/bin/printf '%s\0'` in real Bash and compared byte for byte with the argv the analysis has as static. I re-ran it on fresh seeds (0 mismatches) with the WSL suite.
+Confirmed and fixed (none could move a `recommended` verdict that the agent or I could build):
+- `$'\u00e9'` was a static `é`; Bash gave the literal `\u00E9` from one launcher and `é` from another under the same environment (cause not found). → A `\u`/`\U` past ASCII is dynamic.
+- `$'\xff'`, `$'\377'`: a static U+FFFD where Bash passes the raw byte. → Dynamic when the decoded value holds U+FFFD.
+- `$'\c\x{41}'`: `\c` takes the backslash after it, so the `\x{…}` rewrite must not fire there. → Modelled.
+- `echo a='q':~/b`: a tilde after a colon in an assignment-shaped word expands with quotes earlier in the value; it was left as written. → The pattern takes any text before the colon (a quoted colon over-matches, which only makes it dynamic).
+What held up: quoting, braces, plain `$v`, default-IFS splitting and assignment values, over 2000 cases a seed. Parameter operators, positionals, array elements, arithmetic and loop variables are all dynamic in the analysis, so 94–96% of the full space is skipped rather than compared.
+Noted: a quoted `'~/x'` is the same static `~/x` as the unquoted one, so paths place it under HOME where Bash means `./~/x`. It over-approximates toward HOME.
+Costs: none on verdicts.
