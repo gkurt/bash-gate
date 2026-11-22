@@ -1,5 +1,5 @@
 import { anyWords, flag, isOption, normalize, readCobra, type CommandSpec, type DryRunSpec, type OptionSpec, type Parsed } from './argv.ts';
-import { jqReadsEnvironment } from './secrets.ts';
+import { jqReadsEnvironment, staticEnd } from './secrets.ts';
 import type { Arg, Effect } from './types.ts';
 import { dynamicArg, resolveWords } from './words.ts';
 
@@ -4219,13 +4219,13 @@ const find: CommandSpec = {
       else if (value === undefined || !/^-([HLP]|O\d+)$/.test(value)) break;
     }
     const starts: Arg[] = [];
-    // As find's `looks_like_expression`: `-` alone is a path, and so are `)` and `,` first.
+    // As find's `looks_like_expression`: `-` alone is a path, and so are `)` and `,` among the starting points.
     const expression = (value: string, leading: boolean) =>
       value.length > 1 ? value.startsWith('-') : value === '(' || value === '!' || ((value === ')' || value === ',') && !leading);
     for (; i < args.length; i++) {
       const arg = args[i]!;
       const value = staticValue(arg);
-      if (value !== undefined && expression(value, starts.length === 0)) break;
+      if (value !== undefined && expression(value, true)) break;
       if (value === undefined) parsed.maybeOptions = true;
       starts.push(arg);
     }
@@ -6109,6 +6109,13 @@ const programs: Record<string, CommandSpec> = {
     finish(parsed) {
       // An option this doesn't know may name the program's file, or take the program as its value.
       if (parsed.unknownOptions.length > 0) parsed.effects.add('exec:arbitrary');
+      // gawk opens a socket for a file named `/inet/tcp/0/host/port`, an input file included, under `--sandbox` too.
+      // One only known at run time may be such a name unless its end is no port's (`"$dir/data.csv"`).
+      const socket = (arg: Arg) =>
+        arg.kind === 'static'
+          ? /^\/+inet[46]?\//.test(arg.value)
+          : /^\/+inet[46]?(\/|$)/.test(arg.prefix) || (arg.prefix === '' && /^[\w-]*$/.test(staticEnd(arg.text).split('/').at(-1)!));
+      if (parsed.positionals.some(socket)) parsed.effects.add('network');
       if (['--file', '--source', '--include', '--exec'].some((name) => parsed.options[name] !== undefined)) return;
       const [program] = parsed.positionals;
       if (!program) return;

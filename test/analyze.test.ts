@@ -1377,3 +1377,10 @@ test('words that may split are matched without backtracking', () => {
   expect(covers(mixed, ['true', 'a', 'b', 'c'])).toBe(false);
   expect(covers(mixed, ['true', 'a', 'b', 'q', 'c', 'd'])).toBe(false);
 });
+
+test("find's starting points go on past a ) or a comma, which are paths among them", () => {
+  const starts = (source: string) => values(analyze(source).invocations[0]!.reads);
+  expect(starts("find . ')' /etc -delete")).toEqual(['.', ')', '/etc']);
+  expect(starts('find a , b -print')).toEqual(['a', ',', 'b']);
+  expect(starts("find a '(' -name x ')'")).toEqual(['a']);
+});

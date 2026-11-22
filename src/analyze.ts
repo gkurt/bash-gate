@@ -21,7 +21,7 @@ import { assignment, emptyParsed, flag, normalize, rehearse, type Parsed } from 
 import { Changes, compare, Probe, type FileSystem } from './files.ts';
 import { gitlinks } from './gitindex.ts';
 import { huskyHook, huskyStub } from './husky.ts';
-import { basename, isSystemPath, resolvePath } from './paths.ts';
+import { basename, followsLinks, isSystemPath, resolvePath } from './paths.ts';
 import {
   arithmeticNames,
   expandedNames,
@@ -4564,8 +4564,10 @@ class Walker {
       // A pathspec, past its magic (`:(top).env`, `:!x`): a glob whose `*` matches dots and slashes (`.e*`).
       const pathspec = program === 'git' ? arg.value.replace(/^:(\([^)]*\)|[!^/]+)/, '') : undefined;
       if (pathspec !== undefined && (secretFile(pathspec, false) || (/[*?[\\]/.test(pathspec) && secretGlob(pathspec, true)))) return true;
-      // With no directory known, a process's environment by its own name (`cd /proc/$$ && cat environ`).
-      if (resolved === undefined && /(^|\/)environ$/.test(arg.value)) return true;
+      // With no directory known, a process's environment by its own name (`cd /proc/$$ && cat environ`). And by a
+      // `..` that leaves a link into `/proc` (`/dev/fd/../environ`, where `/dev/fd` is `/proc/self/fd`).
+      if (/(^|\/)environ$/.test(arg.value) && (resolved === undefined || resolved === '/dev/environ' || followsLinks(arg.value)))
+        return true;
       return [arg.value, resolved, real, revised].some((path) => typeof path === 'string' && secretFile(path, short));
     };
     if (redirected.some((arg) => secret(arg))) return true;
