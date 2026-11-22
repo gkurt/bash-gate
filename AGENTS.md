@@ -21,7 +21,10 @@ Prefer these scripts over ad-hoc commands. Do not prefix them with `bun run` whe
 linter, formatter and `tsc` own all mechanical style rules. Fix the code; don't disable rules.
 
 `PROPERTY_RUNS`, `METAMORPHIC_RUNS`, `BASH_RUNS`, `MUTATION_RUNS`, `WRAPPED_RUNS` and `TRACE_RUNS` set how many cases the generated tests try.
-`FUZZ_SEED` and `FUZZ_PATH` replay a failure with the seed and path fast-check printed (`test/replay.ts`). CI (`.github/workflows/ci.yml`)
+`FUZZ_SEED` and `FUZZ_PATH` replay a failure with the seed and path fast-check printed (`test/replay.ts`).
+`test/sweeps/` holds wider sweeps against real Bash, run by hand on Linux (`bun test/sweeps/aliases.ts 3000 7`: count, then
+seed): random alias tables (`aliases.ts`), words (`words.ts`) and shell state with stub programs (`state.ts`). Each prints
+its mismatches and exits 1 on any. Run them after changing what they cover. CI (`.github/workflows/ci.yml`)
 runs everything on Linux, then builds and loads `dist/` in Node.
 
 ## Project Structure

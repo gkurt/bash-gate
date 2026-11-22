@@ -996,3 +996,6 @@ Confirmed and fixed:
 - `x=echo; export +i x=rm; $x -rf /` → the analysis took `+i` for an option it didn't know, after which nothing changes, and ran `echo`; Bash refuses `+i` as a name and goes on to assign and export the rest. `export +x x` was read as un-exporting. → For `export` and `readonly` only `-` words are options.
 What held up: everything else in the generator's space, over about 20,000 compared stub runs. 52–84% of cases have a finding (mostly `dynamic-command`) and aren't compared.
 Costs: none.
+
+## The sweeps are in the repo, 2026-11-22, see commit
+The three sweeps of runs A, B and C are now `test/sweeps/aliases.ts`, `words.ts` and `state.ts` (count and seed as arguments, exit 1 on a mismatch), described in AGENTS.md. They aren't part of `bun test`: each spawns thousands of Bash processes, so they're run by hand in WSL after a change to what they cover.
