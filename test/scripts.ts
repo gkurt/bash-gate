@@ -16,6 +16,7 @@ export const scripts = [
   'eval "cat a; ls b"',
   `f() { eval 'f() { cat redefined; }; f'; }; f`,
   `exec /bin/bash -c "eval 'cat nested; ls child'"`,
+  "y=sort; declare -r y; w=cat declare y=ls; $y b; f() { local y=cat; $y c; }; f; export y=grep; /bin/bash -c '$y d'",
   `sh -c - 'sort dashed'; bash -ec - 'cat "$0" "$1"' zero one; bash -c -x - 'ls after'`,
   `f() { cat exported; }; export -f f; exec /bin/bash -c f`,
   "bash <<'EOF'\ncat a; ls b\nEOF\nsh -s x <<< 'sort \"$1\"'\nbash <<-EOF\n\tgrep \\$0 c\n\tEOF",

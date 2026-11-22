@@ -103,6 +103,8 @@ interface State {
   maybeDisabled: Set<string>;
   /** Variables with the integer attribute (`declare -i`): what they're assigned is evaluated as arithmetic. */
   integers: Set<string>;
+  /** Read-only variables, each with the value it keeps: a later assignment or `unset` fails and leaves it. */
+  frozen: Map<string, Value>;
   /** Those of `integers` that may not have it: what they're assigned is only known at run time. */
   maybeIntegers: Set<string>;
   /** The function calls being run, innermost last, and the variables each made local. */
@@ -579,6 +581,7 @@ export function analyze(source: string, environment: Environment = {}): Analysis
       disabled: new Set(),
       maybeDisabled: new Set(),
       integers: new Set(startingIntegers),
+      frozen: new Map(),
       maybeIntegers: new Set(),
       frames: [],
       cases: new Map(),
@@ -2852,6 +2855,14 @@ class Walker {
             state.vars.set(variable, { kind: 'dynamic' });
           } else if (match[2] || value.kind === 'dynamic') {
             state.vars.set(variable, stored);
+          }
+        }
+        // A read-only name keeps the value it has now. One local to a call ends with the call, so its value isn't followed.
+        if ((name === 'readonly' || flags.includes('r')) && !prints && !flags.includes('f')) {
+          for (const arg of args) {
+            const frozen = arg.kind === 'static' ? /^([A-Za-z_]\w*)(\+?=|$)/.exec(arg.value)?.[1] : undefined;
+            if (frozen !== undefined && !state.frozen.has(frozen))
+              state.frozen.set(frozen, (locals ? undefined : state.vars.get(frozen)) ?? { kind: 'dynamic' });
           }
         }
         break;
@@ -5185,7 +5196,7 @@ const computed = new Map<string, Value>([
 const startingIntegers = ['RANDOM', 'SRANDOM', 'OPTIND', 'HISTCMD', 'BASHPID'];
 
 function lookupIn(state: State): Lookup {
-  return (name) => computed.get(name) ?? state.vars.get(name);
+  return (name) => computed.get(name) ?? state.frozen.get(name) ?? state.vars.get(name);
 }
 
 /** An alias Bash is reading the text of, and where that text is in the source being parsed. */
@@ -5589,6 +5600,7 @@ function clone(state: State): State {
     disabled: new Set(state.disabled),
     maybeDisabled: new Set(state.maybeDisabled),
     integers: new Set(state.integers),
+    frozen: new Map(state.frozen),
     maybeIntegers: new Set(state.maybeIntegers),
     frames: state.frames.map((frame) => ({
       locals: new Set(frame.locals),
@@ -5680,7 +5692,7 @@ function shellState(state: State, cwd: string | undefined, shell: 'sh' | 'bash')
 function childState(state: State, cwd: string | undefined, bash = false): State {
   const child = freshState(cwd);
   for (const name of state.exported) {
-    const value = state.vars.get(name);
+    const value = state.frozen.get(name) ?? state.vars.get(name);
     if (value) child.vars.set(name, state.maybeExported.has(name) ? { kind: 'dynamic' } : value);
   }
   for (const name of state.exportedFunctions) {
@@ -5756,6 +5768,7 @@ function freshState(cwd: string | undefined): State {
     disabled: new Set(),
     maybeDisabled: new Set(),
     integers: new Set(startingIntegers),
+    frozen: new Map(),
     maybeIntegers: new Set(),
     frames: [],
     cases: new Map(),
@@ -5817,6 +5830,11 @@ function join(state: State, other: State): void {
   for (const name of new Set([...state.cases.keys(), ...other.cases.keys()]))
     if (state.cases.get(name) !== other.cases.get(name)) state.cases.set(name, undefined);
 
+  for (const name of new Set([...state.frozen.keys(), ...other.frozen.keys()])) {
+    const a = state.frozen.get(name);
+    const b = other.frozen.get(name);
+    if (!a || !b || a.kind === 'dynamic' || b.kind === 'dynamic' || a.value !== b.value) state.frozen.set(name, { kind: 'dynamic' });
+  }
   for (const name of new Set([...state.functions.keys(), ...other.functions.keys()])) {
     const a = state.functions.get(name);
     const b = other.functions.get(name);

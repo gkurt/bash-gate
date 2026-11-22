@@ -1009,3 +1009,8 @@ Confirmed and fixed:
 Rejected or left: mawk reading `>` before `=` as a redirection (no valid program found).
 Costs: none found; awk with an operand only known at run time already asked.
 Needs a decision: none.
+
+## Differential run D: a last run of the generated tests at 40 times the counts, 2026-11-22, see commit
+`MUTATION_RUNS=4000` failed once (seed 1601958098): `y=sort declare -r y; w=cat declare y=b; f() { cat $y; }; f` ran `cat sort`, and the analysis had `cat b`. A read-only name was a `sensitive-variable` finding ("later changes leave it as it is"), so the verdict asked, but the value wasn't followed and the generated tests don't excuse that finding.
+Confirmed and fixed: `State.frozen` holds each read-only name with the value it keeps (unknown for one local to a call, or made read-only on one branch only), and a lookup reads it first. `declare -r x=rm; x=echo; $x -rf /` is now deny, where it asked. The seed passes, and `test/sweeps/state.ts` stays at 0 uncovered.
+Costs: none (stricter only where a read-only name is reassigned).
