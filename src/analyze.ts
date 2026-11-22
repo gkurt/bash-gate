@@ -4021,11 +4021,13 @@ class Walker {
       if (builtinEnv) parsed.effects.add('secrets:read').add('secrets:print');
       return unfollowed;
     };
-    if (!this.files || !cwd || workspaces[program]!.some((option) => parsed.options[option])) return unwalked();
     const shell = parsed.options['--shell']?.[0];
-    // bun runs scripts in its own shell unless told the system's.
-    if (program === 'bun' && shell !== undefined && (shell === true || shell.kind !== 'static' || shell.value !== 'system'))
+    // bun's own shell isn't sh: a script it runs there isn't walked, and may do anything.
+    if (program === 'bun' && shell !== undefined && (shell === true || shell.kind !== 'static' || shell.value !== 'system')) {
+      parsed.effects.add('exec:arbitrary');
       return unwalked();
+    }
+    if (!this.files || !cwd || workspaces[program]!.some((option) => parsed.options[option])) return unwalked();
     const scripts = this.manifestScripts(cwd, ctx, call);
     if (!scripts) return unwalked();
     if (!this.scriptShell(program, cwd, parsed, ctx, call)) return unfollowed;
@@ -4607,7 +4609,8 @@ class Walker {
     // Unless a long option the spec doesn't know may take one as the file it reads (`git add --pathspec-from-file .env`).
     if (program === 'git' && /^(add|check-attr|check-ignore|ls-files|restore|rm|status)$/.test(command ?? '')) {
       const takes = parsed.unknownOptions.some((name) => name.startsWith('--') && parsed.options[name]?.includes(true));
-      return [...parsed.reads, ...(takes ? parsed.positionals : [])].some((arg) => secret(arg, false));
+      // What `git add` names is in the index after it, where `git diff --cached` prints it, ignored or not.
+      return [...parsed.reads, ...(takes || command === 'add' ? parsed.positionals : [])].some((arg) => secret(arg, false));
     }
     // cp reads its sources, not where it copies them to (`cp .env.example .env`).
     const copied = (arg: Arg) =>

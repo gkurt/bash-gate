@@ -934,6 +934,9 @@ const editor: Effect[] = ['exec:arbitrary'];
 
 const hooks: Effect[] = ['fs:write', 'exec:project'];
 
+/** A stash of untracked or ignored files holds what `git stash show -p -u` prints, a `.env` among them. */
+const stashUntracked = [o('-u --include-untracked', { effects: ['secrets:read'] }), o('-a --all', { effects: ['secrets:read'] })];
+
 /** With no command, `unshare` and `chroot` run `$SHELL` (else `/bin/sh`), which reads its input or a terminal. */
 function shellWithout(parsed: Parsed): void {
   if (parsed.nested.length === 0) parsed.effects.add('exec:arbitrary');
@@ -1455,12 +1458,12 @@ const git: CommandSpec = {
       abbreviations: true,
       effects: ['fs:write'],
       // `git stash -p` is `git stash push -p`, which may open the editor on a hunk.
-      options: opts(o('-p --patch', { effects: editor })),
+      options: opts(o('-p --patch', { effects: editor }), ...stashUntracked),
       subcommands: {
         ...each('push save', {
           abbreviations: true,
           effects: ['fs:write'],
-          options: opts('-m= --message=', '-u --include-untracked', '-a --all', '-k --keep-index', o('-p --patch', { effects: editor })),
+          options: opts('-m= --message=', ...stashUntracked, '-k --keep-index', o('-p --patch', { effects: editor })),
         }),
         ...each('pop apply branch', { effects: ['fs:write'] }),
         ...each('drop clear', { effects: ['fs:delete'] }),

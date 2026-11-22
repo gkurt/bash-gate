@@ -1061,3 +1061,11 @@ Open "Needs a decision" items from this loop:
 - `bun run --shell=bun` isn't followed, so it's allowed where the script walked as sh asks (round 70).
 - `fetch.prune`/`remote.<name>.prune` in the repository's config deleting local branches on a fetch with a `refs/heads/*` refspec (round 74, unconfirmed).
 Still open from earlier loops: pnpm 11 installing before `run`; trace false refusals; git printing credentials kept in `.git/config`; submodules' `core.worktree`.
+
+## Decided: the two recommendations of rounds 70 and 71, 2026-11-22, see commit
+The user chose the recommended fixes. 9 new escapes cases; one existing case moved (`git add .env`, allow to ask), as decided.
+- `git add -f .env && git diff --cached`, `git add -fN .env && git diff`, `git stash -a && git stash show -p --only-untracked` → a `git add` whose pathspec names or may match a secret is `secrets:read` (the positionals are checked as its reads are), and so is `git stash` with `-u`/`--include-untracked` or `-a`/`--all`, bare or with `push`/`save`.
+- `bun run --shell=bun <script>` → `exec:arbitrary`, with or without an `fs`. With no `--shell`, the script is still read as sh.
+Costs: `git add .env`, `git add "$f"` with a name only known at run time, and `git stash -u` ask. No everyday verdict moved.
+Left: `git add -f .` and `git add -A` name no secret and still put an ignored or unignored `.env` in the index. A `bunfig.toml` `run.shell = "bun"` isn't read, and bun's shell is its default on Windows.
+Still open from this loop: `git checkout`/`git merge` bringing in `.claude/settings.json` or `.mcp.json`; `fetch.prune` in the repository's config (unconfirmed). Neither has a recommendation yet.

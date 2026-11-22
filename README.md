@@ -462,7 +462,7 @@ bun run checks   # tsc, then bun test
   edited: only `fs` shows git reading it. `make` is `exec:project` and Makefiles aren't parsed. Package scripts are
   read from the package.json where the command runs, with the words after the script's name appended, and the
   scripts `npm pack` and `npm version` run are walked too, with the commit `npm version` makes (its hooks run): a workspace's (`--filter`, `-r`, `-w`) aren't followed, nor
-  those bun runs in its own shell (`--shell=bun`), nor npm's and pnpm's when a `.npmrc` in the project or above it (read as npm's ini reads it) names another
+  those bun runs in its own shell (`--shell=bun`, which is `exec:arbitrary`), nor npm's and pnpm's when a `.npmrc` in the project or above it (read as npm's ini reads it) names another
   `script-shell` or picks workspaces, or pnpm's `pnpm-workspace.yaml` a `scriptShell` (that program is `exec:file`, or `exec:arbitrary` when it comes from the environment) or turns on its shell emulator (`exec:arbitrary`), and with no package.json there, one above it may be used, which is
   an `exec-config` finding. cargo's build scripts, aliases and `rustc-wrapper` are project code that isn't read.
 - **`network:read` trusts the remote.** A fetch goes where the repository's config says, and tells that host which
@@ -472,7 +472,7 @@ bun run checks   # tsc, then bun test
   call whatever the project's configuration names, with the user's credentials.
 - **`secrets:read` is known by name.** A file is a secret by its name or where it is, and a variable by its name: a
   secret in `config.json`, in a variable named `DB_URL`, read through a word only known at run time (`cat "$f"`,
-  `xargs cat`, `find -exec cat {} +`), or by a recursive search or a bare `*` that happens to reach one, isn't one. A kubeconfig's and terraform's own credentials are used, not read, by the commands that reach a cluster
+  `xargs cat`, `find -exec cat {} +`), or by a recursive search or a bare `*` that happens to reach one, isn't one. git prints what its index and stashes hold: a `git add` that names a secret and a `git stash` of untracked or ignored files (`-u`, `-a`) are `secrets:read`, where `git add -A` and `git add -f .`, which name none, aren't. A kubeconfig's and terraform's own credentials are used, not read, by the commands that reach a cluster
   or a provider.
 - **What a specified program writes is what its spec says.** With `fs`, a file is unknown once a redirection, a spec's
   write, a work tree git rewrites, or a program that may write anything may have reached it. A program whose spec
