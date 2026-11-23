@@ -463,9 +463,9 @@ bun run checks   # tsc, then bun test
   edited: only `fs` shows git reading it. `make` is `exec:project` and Makefiles aren't parsed. Package scripts are
   read from the package.json where the command runs, with the words after the script's name appended, and the
   scripts `npm pack` and `npm version` run are walked too, with the commit `npm version` makes (its hooks run): a workspace's (`--filter`, `-r`, `-w`) aren't followed, nor
-  those bun runs in its own shell (`--shell=bun`, which is `exec:arbitrary`), nor npm's and pnpm's when a `.npmrc` in the project or above it (read as npm's ini reads it) names another
-  `script-shell` or picks workspaces, or pnpm's `pnpm-workspace.yaml` a `scriptShell` (that program is `exec:file`, or `exec:arbitrary` when it comes from the environment) or turns on its shell emulator (`exec:arbitrary`), and with no package.json there, one above it may be used, which is
-  an `exec-config` finding. cargo's build scripts, aliases and `rustc-wrapper` are project code that isn't read.
+  those bun runs in its own shell (`--shell=bun`, or a `bunfig.toml` `[run] shell` other than `"system"`: `exec:arbitrary`), nor npm's and pnpm's when a `.npmrc` in the project or above it (read as npm's ini reads it) names another
+  `script-shell`, picks workspaces or reads config from elsewhere (`userconfig`, `globalconfig`), or pnpm's `pnpm-workspace.yaml` a `scriptShell` (that program is `exec:file`, or `exec:arbitrary` when it comes from the environment, a key spelled with `${…}` or a YAML escape) or turns on its shell emulator (`exec:arbitrary`), and with no package.json there, one above it may be used, which is
+  an `exec-config` finding. `node-options` (`nodeOptions`) that may load code is `exec:file`, and `npm start` with no start script runs `node server.js`. cargo's build scripts, aliases and `rustc-wrapper` are project code that isn't read.
 - **`network:read` trusts the remote.** A fetch goes where the repository's config says, and tells that host which
   refs it asked for and which commits it has; gh's reads send their arguments (a search, a branch name) to the host gh
   is signed in to. Neither sends file contents, but both are a way to pass a few words to a host that was set up

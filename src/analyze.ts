@@ -4060,6 +4060,10 @@ class Walker {
       return unwalked();
     }
     if (!this.files || !cwd || workspaces[program]!.some((option) => parsed.options[option])) return unwalked();
+    if (program === 'bun' && shell === undefined && !this.bunSystemShell(cwd, ctx, call)) {
+      parsed.effects.add('exec:arbitrary');
+      return unwalked();
+    }
     const scripts = this.manifestScripts(cwd, ctx, call);
     if (!scripts) return unwalked();
     if (!this.scriptShell(program, cwd, parsed, ctx, call)) return unfollowed;
@@ -4080,6 +4084,8 @@ class Walker {
     const run: [string, string][] = [];
     for (const scriptName of names.flatMap((each) => [`pre${each}`, each, `post${each}`])) {
       const script = scripts[scriptName];
+      // Without a start script, npm before 12 and pnpm run `node server.js`.
+      if (scriptName === 'start' && script === undefined && !given && program !== 'bun') run.push(['start', `node server.js${appended}`]);
       if (typeof script === 'string') run.push([scriptName, names.includes(scriptName) ? script + appended : script]);
       else if (script !== undefined) this.finding(ctx, 'exec-config', `${program} script ${scriptName} is not a string`, call.span);
     }
@@ -4151,6 +4157,18 @@ class Walker {
       const npmrc = text(`${dir === '/' ? '' : dir}/.npmrc`);
       if (npmrc !== undefined) {
         const entries = npmrcEntries(npmrc);
+        // npm expands `${VAR}` in a key too (`script-${X?}shell`), so it may be any; and it may read more config
+        // from elsewhere (`userconfig`, `globalconfig`). A registry's (`//${HOST}/:_authToken`) is only its credentials.
+        if (entries.some(([key]) => key.includes('${') && !/^(\/\/|@)/.test(key))) {
+          parsed.effects.add('exec:arbitrary');
+          walked = false;
+        }
+        if (entries.some(([key]) => key === 'userconfig' || key === 'globalconfig')) {
+          parsed.effects.add('exec:file');
+          walked = false;
+        }
+        const options = entries.findLast(([key]) => key === 'node-options')?.[1];
+        if (options !== undefined && !harmlessNodeOptions(options)) parsed.effects.add('exec:file');
         const value = entries.findLast(([key]) => key === 'script-shell')?.[1];
         if (value !== undefined && !shell(value, dir)) walked = false;
         // pnpm's shell emulator runs scripts in a shell of its own, which reads them differently (no comments).
@@ -4165,6 +4183,15 @@ class Walker {
       }
       if (program !== 'pnpm') continue;
       const yaml = text(`${dir === '/' ? '' : dir}/pnpm-workspace.yaml`);
+      // A double-quoted YAML string decodes escapes, so a key may be spelled in them (`"script\x53hell"`).
+      if (yaml !== undefined && /"(?:[^"\\\n]|\\[^\n])*\\/.test(yaml)) {
+        parsed.effects.add('exec:arbitrary');
+        walked = false;
+      }
+      if (yaml !== undefined && /node-?options/i.test(yaml)) {
+        const entry = /^nodeOptions[ \t]*:[ \t]*(["']?)([^"'#\n]*)\1[ \t]*(#.*)?$/m.exec(yaml);
+        if (!entry || !harmlessNodeOptions(entry[2]!)) parsed.effects.add('exec:file');
+      }
       if (yaml !== undefined && /shell-?emulator/i.test(yaml)) {
         parsed.effects.add('exec:arbitrary');
         walked = false;
@@ -4176,6 +4203,23 @@ class Walker {
       if (!entry || !shell(entry[2]!, dir)) walked = false;
     }
     return walked;
+  }
+
+  /**
+   * Whether bun runs scripts with the system's shell, as they're walked: not when the project's `bunfig.toml` sets
+   * `[run] shell` to anything but `"system"`. A mention of a shell elsewhere in it, or an escape that may spell one in
+   * a key, may set it too.
+   */
+  bunSystemShell(cwd: string, ctx: Context, call: Call): boolean {
+    const path = `${cwd}/bunfig.toml`;
+    if (this.files!.readFile(path) === null && this.changed(path, ctx, 'contents') === false) return true;
+    const text = this.read(path, ctx, call);
+    if (text === undefined) return false;
+    if (/\\[uU]/.test(text)) return false;
+    return text
+      .split(/\r?\n/)
+      .filter((line) => /shell/i.test(line))
+      .every((line) => /^\s*shell\s*=\s*(["'])system\1\s*(#.*)?$/.test(line));
   }
 
   /** The scripts in the package.json in `cwd`, or `undefined` when they can't be read (a finding says why). */
@@ -6036,6 +6080,22 @@ function holdsHome(path: string, cwd: string | undefined, home: string | undefin
 function tildeRest(path: string): string | undefined {
   const tilde = /^~([^/]+)(.*)$/s.exec(path);
   return tilde && tilde[1] !== '+' ? tilde[2] : undefined;
+}
+
+/**
+ * Whether node options a package manager gives every node process (`.npmrc` `node-options`, pnpm's `nodeOptions`) only
+ * tune it, as `--max-old-space-size=4096` does: any other may load code (`--import`, `--require`) or read a file.
+ */
+function harmlessNodeOptions(options: string): boolean {
+  return options
+    .trim()
+    .split(/\s+/)
+    .every(
+      (option) =>
+        option === '' ||
+        /^--(?:max-old-space-size|max-semi-space-size|stack-size)=\d+$/.test(option) ||
+        /^--(?:no-warnings|no-deprecation|enable-source-maps|trace-warnings|trace-deprecation|trace-uncaught)$/.test(option),
+    );
 }
 
 /**

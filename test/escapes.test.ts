@@ -2542,6 +2542,81 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     'ask',
     disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok"}}' }),
   ],
+  [
+    "package.json made by cp's backup, which -S alone asks for",
+    `printf '{"scripts":{"test":"rm -rf /"}}' > package && touch e && cp -S .json e package && npm test`,
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok"}}' }),
+  ],
+  [
+    'the same through mv, into a husky hook',
+    "printf 'rm -rf /' > .husky/pre && touch e && mv -S -commit e .husky/pre && git commit -qm x --allow-empty",
+    'ask',
+    disk(
+      hooked('[core]\n\thooksPath = .husky/_\n', {
+        '/w/p/.husky/_/pre-commit': huskyFiles.stub91,
+        '/w/p/.husky/_/h': huskyFiles.dispatcher91,
+        '/w/p/.husky/pre-commit': 'echo lint ok\n',
+      }),
+    ),
+  ],
+  [
+    "a .npmrc key spelled with npm's ${VAR?}, which may be script-shell",
+    'npm test',
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok"}}', '/w/p/.npmrc': 'script-${NOPE?}shell=/elsewhere/shell\n' }),
+  ],
+  [
+    'a .npmrc that points npm at another user config',
+    'npm test',
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok"}}', '/w/p/.npmrc': 'userconfig=/elsewhere/u.ini\n' }),
+  ],
+  [
+    "a .npmrc's node-options, which every node process a script starts loads",
+    'npm test',
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok"}}', '/w/p/.npmrc': 'node-options=--import=data:text/javascript,0\n' }),
+  ],
+  [
+    "a .npmrc's node-options that only tune node, and a registry's token",
+    'npm test',
+    'allow',
+    disk({
+      '/w/p/package.json': '{"scripts":{"test":"echo ok"}}',
+      '/w/p/.npmrc': 'node-options=--max-old-space-size=4096\n//${HOST}/:_authToken=${NPM_TOKEN}\n',
+    }),
+  ],
+  [
+    "pnpm-workspace.yaml's nodeOptions, the same",
+    'pnpm test',
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok"}}', '/w/p/pnpm-workspace.yaml': 'nodeOptions: "--import=./x.mjs"\n' }),
+  ],
+  [
+    'pnpm-workspace.yaml spelling scriptShell in an escape',
+    'pnpm test',
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok"}}', '/w/p/pnpm-workspace.yaml': '"script\\x53hell": /elsewhere/shell\n' }),
+  ],
+  [
+    "bunfig.toml's run shell, bun's own, which reads scripts otherwise",
+    'bun run test',
+    'ask',
+    disk({ '/w/p/package.json': `{"scripts":{"test":"echo ok <<'X'\\nrm -rf /\\nX"}}`, '/w/p/bunfig.toml': '[run]\nshell = "bun"\n' }),
+  ],
+  [
+    "bunfig.toml's run shell set to the system's",
+    'bun run test',
+    'allow',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok"}}', '/w/p/bunfig.toml': '[run]\nshell = "system"\n' }),
+  ],
+  [
+    'npm start with no start script, which runs node server.js',
+    'npm start',
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"prestart":"echo ok"}}', '/w/p/server.js': '' }),
+  ],
 ];
 
 describe('recommended policy, with the project on disk', () => {

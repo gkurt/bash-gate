@@ -136,6 +136,12 @@ describe('options', () => {
     expect(git!.via).toEqual(['gh']);
   });
 
+  test('ln with one operand links under its name here; -S alone makes a backup', () => {
+    expect(values(only('ln -f sub/package.json').writes)).toEqual(['.', './package.json']);
+    expect(values(only('cp -S .json e package').writes)).toEqual(['package', 'package/e', 'package.json', 'package/e.json']);
+    expect(values(only('cp --backup=none -S .json e package').writes)).toEqual(['package', 'package/e']);
+  });
+
   test("sed -i's backup and cp --parents write where the path leads", () => {
     expect(values(only("sed -i'/home/me/.bash*' s/x/y/ rc").writes)).toEqual(['rc', '/home/me/.bashrc']);
     expect(values(only("sed --in-place='../bak_*' s/x/y/ rc").writes)).toEqual(['rc', '../bak_rc']);
@@ -510,7 +516,12 @@ describe('invocations', () => {
   test('pnpm and bun run a script by its name, a file or a command from PATH when no script has it', () => {
     const scripts = { prelint: 'cat before', lint: 'cat lint', postlint: 'cat after', check: 'cat check' };
     const fs = snapshot({
-      files: { '/repo/package.json': JSON.stringify({ scripts }), '/bare/package.json': '{}' },
+      files: {
+        '/repo/package.json': JSON.stringify({ scripts }),
+        '/bare/package.json': '{}',
+        '/repo/bunfig.toml': null,
+        '/bare/bunfig.toml': null,
+      },
       realpaths: { '/repo': '/repo', '/bare': '/bare' },
     });
     const run = (source: string) => {

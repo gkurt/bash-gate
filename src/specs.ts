@@ -4480,12 +4480,14 @@ const copy = (all: boolean): CommandSpec => ({
 
 /**
  * `-b` keeps what a write replaces under its name and a suffix (`-S`, else `SIMPLE_BACKUP_SUFFIX`, or `~`), which may
- * make a name of its own (`.bash` and `rc`): one only known at run time without `-S`.
+ * make a name of its own (`.bash` and `rc`): one only known at run time without `-S`. `-S` alone makes backups too.
  */
 function backups(parsed: Parsed): void {
   const backup = parsed.options['--backup']?.at(-1);
-  if (backup === undefined || (backup !== true && backup.kind === 'static' && /^(none|off)$/.test(backup.value))) return;
-  const suffix = staticValue(parsed.options['--suffix']?.filter((value) => value !== true).at(-1));
+  const given = parsed.options['--suffix']?.filter((value) => value !== true) ?? [];
+  if (backup === undefined && given.length === 0) return;
+  if (backup !== undefined && backup !== true && backup.kind === 'static' && /^(none|off)$/.test(backup.value)) return;
+  const suffix = staticValue(given.at(-1));
   const written = [...parsed.writes];
   for (const write of written) {
     const path = staticValue(write);
@@ -6333,7 +6335,16 @@ const programs: Record<string, CommandSpec> = {
   tee: { ...writer('fs:write', '-a --append', '-i --ignore-interrupts', '-p', '--output-error=?'), copies: true },
   cp: copy(false),
   mv: copy(true),
-  ln: { ...copy(false), effects: ['fs:write'] },
+  ln: {
+    ...copy(false),
+    effects: ['fs:write'],
+    finish(parsed) {
+      // With one operand, the link is made in the working directory under its name.
+      if (parsed.positionals.length === 1 && !parsed.options['--target-directory'])
+        parsed.positionals = [...parsed.positionals, { kind: 'static', value: '.' }];
+      copy(false).finish!(parsed);
+    },
+  },
   'chmod|chown|chgrp': ownership,
   // What it reads, it copies to its output, unless `of=` names a file.
   dd: {
