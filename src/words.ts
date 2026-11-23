@@ -300,7 +300,11 @@ function braceTexts(text: string, parts: readonly WordPart[]): string[] | undefi
     .slice(at + 1)
     .map((part) => part.text)
     .join('');
-  return braceItems(parts[at]!.text)!.map((item) => before + item + after);
+  // A `$` that brace expansion puts before a quote starts no `$'…'` or `$"…"`: those were read before it (`{$,}'s'` is
+  // `$s s`).
+  const join = (left: string, right: string) =>
+    /(^|[^\\])(\\\\)*\$$/.test(left) && /^['"]/.test(right) ? `${left.slice(0, -1)}\\$${right}` : left + right;
+  return braceItems(parts[at]!.text)!.map((item) => join(join(before, item), after));
 }
 
 /**

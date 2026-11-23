@@ -506,9 +506,49 @@ function teesToOutput(node: CommandNode): boolean {
 const contentBlind =
   /^(echo|printf|ls|stat|test|\[|touch|mkdir|rmdir|rm|unlink|basename|dirname|realpath|readlink|which|type|command|du|chmod|chown|chgrp|find|cd|pushd|popd|true|false|:)$/;
 
-/** Git's config files: a repository's, a worktree's, the user's and the system's. */
+/**
+ * Git's config files and what holds a remote's URL: a repository's, a submodule's and a worktree's config, the old
+ * `remotes` and `branches` files, `.gitmodules`, the user's and the system's.
+ */
 const gitConfigFile =
-  /(^|\/)\.git\/(config|config\.worktree|worktrees\/[^/]+\/config\.worktree)$|\/\.gitconfig$|\/\.config\/git\/config$|^\/etc\/gitconfig$/i;
+  /(^|\/)\.git\/(.+\/)?(config|config\.worktree)$|(^|\/)\.git\/(.+\/)?(remotes|branches)\/[^/]+$|(^|\/)\.gitmodules$|\/\.gitconfig$|\/\.config\/git\/config$|^\/etc\/gitconfig$/i;
+
+/** One part of a glob as a regular expression, its wildcards matching a leading dot too. */
+function globRegExp(part: string): RegExp {
+  let source = '';
+  for (let i = 0; i < part.length; i++) {
+    const char = part[i]!;
+    const end = char === '[' ? part.indexOf(']', i + 2) : -1;
+    if (char === '*') {
+      source += '[^/]*';
+    } else if (char === '?') {
+      source += '[^/]';
+    } else if (char === '\\' && i + 1 < part.length) {
+      source += escapeRegExp(part[++i]!);
+    } else if (end !== -1) {
+      const set = part.slice(i + 1, end).replaceAll('\\', '\\\\');
+      source += /^[!^]/.test(set) ? `[^/${set.slice(1)}]` : `[${set}]`;
+      i = end;
+    } else {
+      source += escapeRegExp(char);
+    }
+  }
+  try {
+    return new RegExp(`^${source}$`, 'i');
+  } catch {
+    return /^/;
+  }
+}
+
+function escapeRegExp(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
+}
+
+/** Whether a glob, as its parts, may match `path`. */
+function globFits(parts: readonly string[], path: string): boolean {
+  const names = path.split('/').filter(Boolean);
+  return names.length === parts.length && parts.every((part, i) => globRegExp(part).test(names[i]!));
+}
 
 /**
  * What a program that reads directories whole reads: the directories it's given (`grep -r`, `-R`, `rg`, `diff -r`, `git
@@ -536,10 +576,15 @@ function recursiveRead(program: string | null, parsed: Parsed): { roots: Arg[]; 
     // `--files` prints the names it would search, not what's in them.
     if (parsed.options['--files']) return undefined;
     const given = ['--regexp', '--file'].some((name) => parsed.options[name]);
-    const hidden = unknown || !!parsed.options['--hidden'] || (parsed.options['--unrestricted']?.length ?? 0) >= 2;
     const globs = values('--glob').length + values('--iglob').length;
-    const include = statics(['--glob', '--iglob']);
-    const limited = include.length === globs && include.every((glob) => !glob.startsWith('!')) && !parsed.options['--type'];
+    const globbed = statics(['--glob', '--iglob']);
+    // A glob that picks files is checked before rg's hidden and ignored names, so it reads those it picks.
+    const include = globbed.filter((glob) => !glob.startsWith('!'));
+    const picks = include.length > 0 || globbed.length < globs;
+    const hidden = unknown || picks || !!parsed.options['--hidden'] || (parsed.options['--unrestricted']?.length ?? 0) >= 2;
+    // Braces rg expands and `ignore` doesn't, and types, may pick any.
+    const limited =
+      globbed.length === globs && include.length > 0 && !include.some((glob) => glob.includes('{')) && !parsed.options['--type'];
     return { roots: [...parsed.reads, ...patterned(given)], hidden, include: limited ? include : [] };
   }
   if (program === 'diff') {
@@ -2964,8 +3009,9 @@ class Walker {
           // `(…)`, which is a list for an array, aren't followed.
           const assigned = text.slice(match[0].length);
           // A list given as a quoted word is still a list to an array: `declare -a 'B=($(ls))'` runs `ls`.
-          if (match[2] && arg.kind === 'static' && assigned.startsWith('(') && /[$`<>]/.test(assigned))
-            this.expansions(assigned, state, ctx, call, `${name} ${variable}=(…)`);
+          // Bash reads it as a list only when it ends with `)` too.
+          if (match[2] && arg.kind === 'static' && assigned.startsWith('(') && assigned.endsWith(')') && /[$`<>]/.test(assigned))
+            this.expansions(assigned, state, ctx, call, `${name} ${variable}=(…)`, 'list');
           if (match[2] && arg.kind === 'dynamic' && text.slice(match[0].length).startsWith('('))
             this.finding(ctx, 'dynamic-script', `${name} assigns a list only known at run time, whose words Bash expands`, call.span);
           const written = call.command?.suffix.find((item): item is Word => item.type === 'Word' && item.text.startsWith(match[0]))?.text;
@@ -3659,6 +3705,8 @@ class Walker {
    */
   userGitCredentials(cwd: string | undefined, parsed: Parsed, ctx: Context, call: Call): boolean {
     if (!this.files) return false;
+    // A blob's config is in the object store, which isn't read.
+    if (parsed.options['--blob']) return true;
     const visited = new Set<string>();
     const holds = (path: string) => this.gitConfigHolds(path, true, ctx, call, visited);
     const named: string[] = [];
@@ -3682,6 +3730,8 @@ class Walker {
     if (this.files!.readFile(path) === null && this.changed(path, ctx, 'contents') === false) return false;
     const text = this.read(path, ctx, call);
     if (text === undefined) return false;
+    // A remote in the old files under `.git/remotes` or `.git/branches` is a line with its URL.
+    if (/(^|\/)\.git\/(.+\/)?(remotes|branches)\/[^/]+$/.test(path)) return gitCredential('', text);
     const { entries, bad } = parseGitConfig(text);
     if (bad) return true;
     return entries.some((entry) => {
@@ -3712,19 +3762,97 @@ class Walker {
     if (!cwd?.startsWith('/')) return held;
     const place = (arg: Arg) => (arg.kind === 'static' ? resolvePath(cwd, arg.value, call.home) : undefined);
     const blind = program !== null && contentBlind.test(program);
-    for (const arg of blind ? [...call.reads, ...ctx.reads] : [...parsed.positionals, ...reads]) {
-      const path = place(arg);
-      if (path === undefined || held.has(path)) continue;
-      const config = [path, realpaths?.[path]].find((each): each is string => typeof each === 'string' && gitConfigFile.test(each));
-      if (config !== undefined && this.gitConfigHolds(config, false, ctx, call)) held.add(path);
-    }
+    const args = blind ? [...call.reads, ...ctx.reads] : [...parsed.positionals, ...reads];
     const recursive = blind ? undefined : recursiveRead(program, parsed);
+    if (args.length === 0 && !recursive) return held;
+    const family = this.gitConfigFamily(cwd, call);
+    const config = (path: string) => gitConfigFile.test(path) || family.has(path);
+    for (const arg of args) {
+      const path = place(arg);
+      if (path !== undefined) {
+        if (held.has(path)) continue;
+        const real = realpaths?.[path];
+        const named = [path, real].find((each): each is string => typeof each === 'string' && config(each));
+        if (named !== undefined && this.gitConfigHolds(named, false, ctx, call)) held.add(path);
+        continue;
+      }
+      // A glob that may match a git config (`cat .git/conf*`, `tail .git/*`): what it matches, by the listings.
+      if (arg.kind !== 'dynamic' || arg.reason !== 'glob' || arg.pattern === undefined) continue;
+      const pattern = resolvePath(cwd, arg.pattern, call.home);
+      if (pattern === undefined) continue;
+      const parts = pattern.split('/').filter(Boolean);
+      const known = [...family, `${cwd}/.git/config`, `${cwd}/.git/config.worktree`, `${cwd}/.gitmodules`];
+      const suspects = known.filter((path) => globFits(parts, path));
+      // One that may reach into a `.git` is matched against the listings.
+      if (parts.some((part) => /[*?[\\]/.test(part) && globRegExp(part).test('.git'))) {
+        const matches = this.globMatches(pattern);
+        if (matches === undefined) {
+          held.add(arg.pattern);
+          continue;
+        }
+        suspects.push(...matches.filter(config));
+      }
+      if (suspects.some((path) => this.gitConfigHolds(path, false, ctx, call))) held.add(arg.pattern);
+    }
     for (const arg of recursive?.roots ?? []) {
       const path = place(arg);
-      if (path !== undefined && !held.has(path) && this.listingHolds(path, recursive!.hidden, recursive!.include, ctx, call))
+      if (path !== undefined && !held.has(path) && this.listingHolds(path, recursive!.hidden, recursive!.include, family, ctx, call))
         held.add(path);
     }
     return held;
+  }
+
+  /**
+   * The files git reads as config beside those `gitConfigFile` names: what the repository's at `cwd` and the user's
+   * include, and where those and the user's really are (`~/.gitconfig` a symlink into dotfiles). Read as they are,
+   * with no finding: one that isn't known is left out, as its name may still be one `gitConfigFile` knows.
+   */
+  gitConfigFamily(cwd: string, call: Call): Set<string> {
+    const files = this.files!;
+    const family = new Set<string>();
+    const add = (path: string, depth: number): void => {
+      if (family.has(path) || depth > 16) return;
+      family.add(path);
+      const real = files.physical(path);
+      if (typeof real === 'string') family.add(real);
+      const text = files.readFile(path);
+      if (typeof text !== 'string') return;
+      for (const entry of parseGitConfig(text).entries) {
+        if (entry.key !== 'include.path' && !(entry.key.startsWith('includeif.') && entry.key.endsWith('.path'))) continue;
+        if (/[${}]/.test(entry.value)) continue;
+        const included = this.openedPath(path.slice(0, path.lastIndexOf('/')) || '/', entry.value, call.home);
+        if (included !== undefined) add(included, depth + 1);
+      }
+    };
+    const home = call.home === undefined ? [] : [`${call.home}/.gitconfig`, `${call.home}/.config/git/config`];
+    for (const path of [`${cwd === '/' ? '' : cwd}/.git/config`, ...home]) add(path, 0);
+    return family;
+  }
+
+  /**
+   * The paths an absolute glob matches, by the listings, its wildcards matching a leading dot too; `undefined` where a
+   * listing isn't known, or there are more than the analysis looks at.
+   */
+  globMatches(pattern: string): string[] | undefined {
+    const files = this.files!;
+    if (!files.lists) return undefined;
+    let paths = [''];
+    for (const part of pattern.split('/').filter(Boolean)) {
+      if (!/[*?[\\]/.test(part)) {
+        paths = paths.map((path) => `${path}/${part}`);
+        continue;
+      }
+      const matcher = globRegExp(part);
+      const next: string[] = [];
+      for (const path of paths) {
+        const names = files.readDirectory(path || '/');
+        if (names === undefined) return undefined;
+        for (const name of names ?? []) if (matcher.test(name)) next.push(`${path}/${name}`);
+      }
+      if (next.length > 1000) return undefined;
+      paths = next;
+    }
+    return paths;
   }
 
   /**
@@ -3734,7 +3862,7 @@ class Walker {
    * that isn't known (a finding), or is deeper or wider than the analysis looks, may hold one. Without listings, none
    * is looked for.
    */
-  listingHolds(root: string, hidden: boolean, include: string[], ctx: Context, call: Call): boolean {
+  listingHolds(root: string, hidden: boolean, include: string[], family: Set<string>, ctx: Context, call: Call): boolean {
     const files = this.files!;
     if (!files.lists) return false;
     const matcher = include.length > 0 ? ignore().add(include) : undefined;
@@ -3753,12 +3881,12 @@ class Walker {
         if (!hidden && name.startsWith('.')) continue;
         if (name.toLowerCase() === 'node_modules') continue;
         const child = `${dir === '/' ? '' : dir}/${name}`;
-        if (name.toLowerCase() === '.git') {
-          if (this.gitConfigHolds(`${child}/config`, false, ctx, call)) return true;
-          continue;
-        }
+        // What git keeps compressed holds no text a search matches.
+        if (name === 'objects' && /(^|\/)\.git(\/modules\/.+)?$/i.test(dir)) continue;
         const relative = child.slice(root === '/' ? 1 : root.length + 1);
-        if (secretFile(child, false) && (!matcher || matcher.ignores(relative))) return true;
+        if (matcher && !matcher.ignores(relative) && files.readDirectory(child) === null) continue;
+        if (secretFile(child, false)) return true;
+        if ((gitConfigFile.test(child) || family.has(child)) && this.gitConfigHolds(child, true, ctx, call)) return true;
         const real = files.realpath(child);
         if (typeof real === 'string' && real !== child && (secretFile(real, false) || secretDirectory(real))) return true;
         queue.push([child, depth + 1]);
@@ -3867,6 +3995,13 @@ class Walker {
       // What `extensions.worktreeConfig` makes git read as well.
       load(`${gitDir}/config.worktree`, 0, true);
       if (entries.some((entry) => gitCredential(entry.key, entry.value))) this.gitCredentials = true;
+      // A remote may still be named by the old files git reads beside its config.
+      if (gitPrintsConfig(parsed) && this.files!.lists) {
+        for (const dir of ['remotes', 'branches']) {
+          for (const name of this.files!.readDirectory(`${common}/${dir}`) ?? [])
+            if (this.gitConfigHolds(`${common}/${dir}/${name}`, false, ctx, call)) this.gitCredentials = true;
+        }
+      }
       if (call.recorded) for (const name of remoteConfigOptions(entries, parsed)) (call.recorded.options[name] ??= []).push(true);
       const hooksPaths = entries.filter((entry) => entry.key.toLowerCase() === 'core.hookspath');
       for (const entry of entries) {
@@ -4727,14 +4862,16 @@ class Walker {
 
   /**
    * Text expanded like a here-document's body (a prompt string): the substitutions in it run. `doubleQuoted`: as a
-   * double-quoted string's, which is the same but for `"`, and how the parser reads `'` in `${…}`.
+   * double-quoted string's, which is the same but for `"`, and how the parser reads `'` in `${…}`. `'list'`: a list
+   * given to an array (`(a $(ls) <(ls))`), whose words are read as a command's, process substitutions and all.
    */
-  expansions(text: string, state: State, ctx: Context, call: Call, label: string, doubleQuoted = false): void {
+  expansions(text: string, state: State, ctx: Context, call: Call, label: string, doubleQuoted: boolean | 'list' = false): void {
     if (ctx.depth >= this.maxDepth)
       return this.finding(ctx, 'too-deep', `Code nests deeper than the analysis follows (${label})`, call.span);
     let delimiter = 'BASH_GATE_EOF';
     while (text.split('\n').includes(delimiter)) delimiter += '_';
-    const source = doubleQuoted ? `: "${text}"\n` : `: <<${delimiter}\n${text}\n${delimiter}\n`;
+    const source =
+      doubleQuoted === 'list' ? `BASH_GATE_LIST=${text}\n` : doubleQuoted ? `: "${text}"\n` : `: <<${delimiter}\n${text}\n${delimiter}\n`;
     const script = this.parse(source);
     const inner = {
       ...ctx,

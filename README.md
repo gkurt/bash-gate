@@ -137,7 +137,7 @@ const policy: Policy = {
   .env.example .env`) (`.env` and its variants but templates like `.env.example`, `.envrc`,
   `.dev.vars`, SSH private keys, `*.pem`, `*.key`, `*.ppk`, `*.kdbx`, `.netrc`, `.npmrc`, `.my.cnf`, `.htpasswd`,
   `~/.aws/credentials`, any file in `~/.kube`, gcloud and Azure credentials, git's, agents', registries' and cloud
-  CLIs' credentials files, `*.tfstate`, `*.tfvars`, `/proc/*/environ`, and their backups (`~`, `.bak`, `.orig`, `.old`); a directory holding them read recursively (as written, resolved or where a symlink leads; `grep -r` and `rg` with no path read the working directory), with `fs` one whose listing holds them, past `node_modules` (`grep -r x .`, `rg`, `diff -r`, `git grep --no-index`; rg reads hidden names only with `--hidden` or `-uu`), and a relative name or `.` where the working directory isn't known (`cd ~/.aws; cat credentials`); and a
+  CLIs' credentials files, `*.tfstate`, `*.tfvars`, `/proc/*/environ`, and their backups (`~`, `.bak`, `.orig`, `.old`); a directory holding them read recursively (as written, resolved or where a symlink leads; `grep -r` and `rg` with no path read the working directory), with `fs` one whose listing holds them, past `node_modules` (`grep -r x .`, `rg`, `diff -r`, `git grep --no-index`; rg reads hidden names only with `--hidden`, `-uu` or a `-g` glob that picks files), and a relative name or `.` where the working directory isn't known (`cd ~/.aws; cat credentials`); and a
   name only known at run time, from a substitution, input, a variable or an argument, unless its known end rules a
   secret out: `cat "$f"`, `cat $(…)`, `cat $name.ts` (it may split), `cat "$d/gh/hosts.yml"`, `xargs cat`,
   `find -exec cat {}`, but not `cat "$name.ts"` or a loop's file from a static glob that matches none,
@@ -152,9 +152,11 @@ const policy: Policy = {
   with `-o` or `-v=8` and up, `kubectl config view`, `helm get values`, `helm status -o json`, a helm dry run with
   `--reuse-values` or `=server` unless `--hide-secret`, `terraform output
   -json`, `terraform state pull`), and git's config where it holds a credential (a URL with a password or a token, an
-  `extraheader`): read as a file (`cat .git/config`) or printed by git (`config --list`, `--get`, `--get-regexp`,
-  `remote -v`, `remote get-url`, `ls-remote --get-url`, `var -l`), from the repository's, the user's or the system's
-  config with `fs`, and without it, by those that print every entry (`config --list`, `--get-regexp`, `var -l`). `network:read` only reads, from a host already set up:
+  `extraheader`): read as a file (`cat .git/config`, `.git/modules/*/config`, `.gitmodules`, what the config includes
+  or where a symlink to it leads, a glob matching one) or printed by git (`config --list`, `--get`, `--get-regexp`,
+  `--name-only`, `remote -v`, `remote get-url`, `ls-remote --get-url`, `var -l`, `%(push:remotename)`), from the
+  repository's, the user's or the system's config with `fs`, and without it, by those that print every entry
+  (`config --list`, `--get-regexp`, `var -l`). `network:read` only reads, from a host already set up:
   `git fetch` and `git ls-remote` from a remote given by its name (or none), and the `gh` commands that look
   (`gh pr view`, `gh run list`, `gh search`). They have `network` instead once the command line may say where to go:
   a URL or a path, `git -c`, `--git-dir`, `gh -R HOST/OWNER/REPO`, `--web`, an argument only known at run time, or an

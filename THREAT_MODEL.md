@@ -180,12 +180,15 @@ execs kill the process, and so does any x32 system call.
   may read it recursively, where a symlink leads too; and where the working directory isn't known, a relative name may
   be in any directory, and `.` may be HOME. With `fs`, what the filesystem shows counts too. A git config holding a
   credential (a URL with a password or a token for a user name, an `extraheader`, as actions/checkout keeps the job's
-  token) is a secret read for a program that reads it (`cat .git/config`), and for git commands that print config
-  (`config --list`, `--get`, `--get-regexp`, `remote -v`, `remote get-url`, `ls-remote --get-url`, `var -l`) when the
-  repository's, the user's or the system's holds one; without `fs`, those that print every entry (`config --list`,
-  `--get-regexp`, `var -l`) are. A directory a program reads whole (`grep -r`, `rg`, `diff -r`, `git grep --no-index`)
-  is a secret read when its listing, past `node_modules`, holds a file named as one, a symlink into one, or a `.git`
-  whose config holds a credential; rg's skips hidden names without `--hidden` or `-uu`. One deeper than 16 levels or
+  token) is a secret read for a program that reads it, by name or by a glob the listings show matches it: a
+  repository's, a submodule's or a worktree's config, `.gitmodules`, the old `.git/remotes` files, the user's, and what
+  those include or where a symlink to them leads. So are git commands that print config (`config --list`, `--get`,
+  `--get-regexp`, `--name-only`, `remote -v`, `remote get-url`, `ls-remote --get-url`, `var -l`, a ref format's
+  `remotename`) when the repository's, the user's or the system's holds one, and `config --blob`, whose config isn't
+  read; without `fs`, those that print every entry (`config --list`, `--get-regexp`, `var -l`) are. A directory a
+  program reads whole (`grep -r`, `rg`, `diff -r`, `git grep --no-index`) is a secret read when its listing, past
+  `node_modules` and `.git/objects`, holds a file named as one, a symlink into one, or such a git config; rg's skips
+  hidden names without `--hidden`, `-uu` or a `-g` glob that picks files. One deeper than 16 levels or
   wider than 20,000 directories may hold one. Without listings, only names count. `secrets:print` trusts that the programs a spec marks `copies` print what they read unchanged, and
   that output redirected to a file, piped into a program that doesn't copy it, or captured by a substitution doesn't
   reach the script's output. `grep` prints the lines it matches whole, unless it only tests, counts or names files

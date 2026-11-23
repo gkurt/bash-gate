@@ -887,8 +887,15 @@ function finishConfig(parsed: Parsed): void {
 export function gitPrintsConfig(parsed: Parsed): 'all' | 'some' | undefined {
   const [command, verb] = parsed.subcommands;
   const has = (name: string) => parsed.options[name] !== undefined;
+  // `%(upstream:remotename)` and `%(push:remotename)` print a branch's remote, which may be a URL.
+  const remotename = (value: Arg | true) => value !== true && (value.kind === 'dynamic' || value.value.includes('remotename'));
+  if (
+    /^(for-each-ref|branch|tag)$/.test(command ?? '') &&
+    [...Object.values(parsed.options).flat(), ...parsed.positionals].some(remotename)
+  )
+    return 'some';
   if (command === 'config') {
-    if (has('--name-only')) return undefined;
+    // `--name-only` still prints a key, and a credential may be in one (`url.<URL>.insteadOf`).
     const first = parsed.positionals[0];
     const word = staticValue(first);
     if (first !== undefined && word === undefined) return 'all';

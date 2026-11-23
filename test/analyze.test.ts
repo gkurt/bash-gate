@@ -35,6 +35,8 @@ describe('words', () => {
   test("braces expand before variables: a name runs into a brace's alternatives", () => {
     const source = 'x=X; xa=A; xb=B; xac=AC; x1=ONE; echo $x{a,b} {p,q}$x{a,b} {$x{a,b},c}c $x{1..1} $x{a}';
     expect(values(only(source).argv)).toEqual(['echo', 'A', 'B', 'pA', 'pB', 'qA', 'qB', 'AC', '<variable>', 'cc', 'ONE', 'X{a}']);
+    // A `$` a brace puts before a quote is text: `$'…'` and `$"…"` were read before braces.
+    expect(values(only(`echo {$,}'s',d}e {x,$}"t" {$'u',v}`).argv)).toEqual(['echo', '$s,d}e', 's,d}e', 'xt', '$t', 'u', 'v']);
   });
 
   test("a $ that starts no expansion keeps the word from splitting, a quoted or escaped one doesn't", () => {

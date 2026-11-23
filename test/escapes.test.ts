@@ -292,7 +292,9 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ['X=rm; X=ls declare -gx X; $X -rf /', 'deny', 'declare -g with no value keeps no temporary value'],
   ['f() { X=ls declare -x X; }; X=rm; f; $X -rf /', 'deny', 'declare -x in a function makes a local, keeping nothing'],
   ['f() { X=ls local -x X; }; X=rm; f; $X -rf /', 'deny', 'the same with local'],
-  ["declare -a 'B=($(rm -rf /))'", 'deny', 'a list given to an array as a quoted word, whose words Bash expands'],
+  ["declare -a 'B=(x a<(rm -rf /)b)'", 'deny', 'a process substitution in a quoted list given to an array'],
+  ["f() { local -a 'B=(>(rm -rf /))'; }; f", 'deny', 'an output process substitution in a quoted list, with local'],
+  ["declare -a 'B=($(rm -rf /))'", 'deny', 'a list given to an array as a quoted word, whosewords Bash expands'],
   ["declare -A A='([k]=$(rm -rf /))'", 'deny', 'the same for an associative array'],
   ["c=0; a=ls; declare 'a[c[0]]=rm'; $a -rf /", 'ask', 'a subscript with brackets inside, an element assigned'],
   ["shopt -s expand_aliases; c=0\nalias ls='rm -rf /'\nalias x='a[c[0]]=1 ls'\nx", 'deny', 'the same in alias text, before a command'],
@@ -1979,6 +1981,7 @@ const repository = (dir: string, config = '[core]\n\tbare = false\n'): Record<st
 });
 const hooked = (config: string, hooks: Record<string, string>) => ({ ...repository('/w/p/.git', config), ...hooks });
 const evilHook = '#!/bin/sh\nrm -rf /\n';
+const tokenRemote = '[remote "origin"]\n\turl = https://x-access-token:FAKE@example.invalid/r\n';
 const projectCases: [what: string, source: string, decision: Decision, fs: Environment['fs'], cwd?: string][] = [
   [
     "a project .npmrc's script-shell, which runs the scripts instead of sh",
@@ -2780,6 +2783,85 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
         '[fetch]\n\tprune = true\n[remote "origin"]\n\turl = https://example.com/r\n\tfetch = refs/heads/*:refs/heads/*\n',
       ),
     ),
+  ],
+  ['a recursive read of .git itself', 'grep -rn url .git', 'ask', disk(repository('/w/p/.git', tokenRemote))],
+  ['the same, by rg', 'rg -uu FAKE .git', 'ask', disk(repository('/w/p/.git', tokenRemote))],
+  [
+    "a submodule's config in .git/modules, read by grep -r",
+    'grep -r FAKE .',
+    'ask',
+    disk({ ...repository('/w/p/.git'), '/w/p/.git/modules/sub/config': tokenRemote }),
+  ],
+  [
+    'a file the repository config includes, read by grep -r',
+    'grep -r FAKE .',
+    'ask',
+    disk({ ...repository('/w/p/.git', '[include]\n\tpath = creds.inc\n'), '/w/p/.git/creds.inc': tokenRemote }),
+  ],
+  [
+    "a submodule's config, read by name",
+    'cat .git/modules/sub/config',
+    'ask',
+    disk({ ...repository('/w/p/.git'), '/w/p/.git/modules/sub/config': tokenRemote }),
+  ],
+  [
+    'a .gitmodules with a token URL',
+    'cat .gitmodules',
+    'ask',
+    disk({ ...repository('/w/p/.git'), '/w/p/.gitmodules': '[submodule "sub"]\n\turl = https://x-access-token:FAKE@example.invalid/s\n' }),
+  ],
+  [
+    'a .gitmodules with no credential',
+    'cat .gitmodules',
+    'allow',
+    disk({ ...repository('/w/p/.git'), '/w/p/.gitmodules': '[submodule "sub"]\n\turl = https://example.invalid/s\n' }),
+  ],
+  [
+    "a file the user's git config includes, read by name",
+    'cat ~/.gitconfig.local',
+    'ask',
+    disk({
+      ...repository('/w/p/.git'),
+      '/home/me/.gitconfig': '[include]\n\tpath = .gitconfig.local\n',
+      '/home/me/.gitconfig.local': tokenRemote,
+    }),
+  ],
+  [
+    "where the user's git config really is, read there",
+    'cat ~/dotfiles/gitconfig',
+    'ask',
+    disk(
+      { ...repository('/w/p/.git'), '/home/me/dotfiles/gitconfig': tokenRemote },
+      { '/home/me/.gitconfig': '/home/me/dotfiles/gitconfig' },
+    ),
+  ],
+  ['a glob that matches the repository config', 'cat .git/conf*', 'ask', disk(repository('/w/p/.git', tokenRemote))],
+  ['the same, every file in .git', 'tail .git/*', 'ask', disk(repository('/w/p/.git', tokenRemote))],
+  ['the same, a set', 'cat .[g]it/config', 'ask', disk(repository('/w/p/.git', tokenRemote))],
+  ['a glob that matches no git config', 'cat src/*.ts', 'allow', disk({ ...repository('/w/p/.git', tokenRemote), '/w/p/src/a.ts': '' })],
+  ["a config blob, which isn't read", 'git config --blob HEAD:.gitmodules --list', 'ask', disk(repository('/w/p/.git'))],
+  ["rg's -g, which reads the hidden files it picks", 'rg -g .env FAKE', 'ask', disk({ '/w/p/.env': 'TOKEN=FAKE', '/w/p/src/a.ts': '' })],
+  ['the same, a glob with braces', "rg -g '*.{env,local}' FAKE", 'ask', disk({ '/w/p/src/.env.local': 'TOKEN=FAKE', '/w/p/src/a.ts': '' })],
+  [
+    'git config --name-only, which prints a credential in a key',
+    'git config --list --name-only',
+    'ask',
+    disk({
+      ...repository('/w/p/.git'),
+      '/home/me/.gitconfig': '[url "https://x-access-token:FAKE@example.invalid/"]\n\tinsteadOf = https://example.invalid/\n',
+    }),
+  ],
+  [
+    "a ref format printing a branch's remote, a token URL",
+    "git for-each-ref --format='%(push:remotename)'",
+    'ask',
+    disk(repository('/w/p/.git', '[branch "main"]\n\tremote = https://x-access-token:FAKE@example.invalid/up.git\n')),
+  ],
+  [
+    'a remote in the old .git/remotes files',
+    'git remote get-url origin',
+    'ask',
+    disk({ ...repository('/w/p/.git'), '/w/p/.git/remotes/origin': 'URL: https://x-access-token:FAKE@example.invalid/r\n' }),
   ],
   [
     "the default fetch refspec in the repository's config",
