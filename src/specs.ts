@@ -806,9 +806,10 @@ function finishPush(parsed: Parsed): void {
     else if (value.startsWith('+')) (parsed.options['--force'] ??= []).push(refspec);
     else if (value.startsWith(':')) (parsed.options['--delete'] ??= []).push(refspec);
   }
-  // Config given here may make it a mirror, or name the refspecs: `-c remote.origin.push=+main`.
+  // Config given here may make it a mirror, or name the refspecs: `-c remote.origin.push=+main`. A key alone is true.
   for (const config of parsed.configs) {
-    const entry = config.kind === 'static' ? /^remote\.(?:.*\.)?(mirror|push)=(.*)$/is.exec(config.value) : undefined;
+    const entry = config.kind === 'static' ? /^remote\.(?:.*\.)?(mirror|push)(?:=(.*))?$/is.exec(config.value) : undefined;
+    if (entry && entry[2] === undefined) entry[2] = 'true';
     if (config.kind === 'dynamic') parsed.maybeOptions = true;
     else if (entry?.[1]!.toLowerCase() === 'mirror' && !/^(false|no|off|0)$/i.test(entry[2]!))
       (parsed.options['--mirror'] ??= []).push(config);

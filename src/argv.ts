@@ -441,7 +441,19 @@ function record(parsed: Parsed, option: OptionSpec, value: Arg | true): void {
     parsed.writes.push(value);
     parsed.effects.add('fs:write');
   }
-  if (option.role === 'config') parsed.configs.push(value);
+  // git's `--config-env=key=VAR` takes the value from the variable VAR in its environment, only known at run time.
+  const env = name === '--config-env' && value.kind === 'static' ? value.value.indexOf('=') : -1;
+  if (option.role === 'config' && env !== -1 && value.kind === 'static') {
+    parsed.configs.push({
+      kind: 'dynamic',
+      text: `${value.value.slice(0, env + 1)}$${value.value.slice(env + 1)}`,
+      reason: 'variable',
+      split: false,
+      prefix: value.value.slice(0, env + 1),
+    });
+  } else if (option.role === 'config') {
+    parsed.configs.push(value);
+  }
   if (option.role === 'cwd') {
     // A relative one after another is from there for git and make (`git -C /tmp -C x`), from the start for others.
     const after = parsed.cwd !== undefined && !(value.kind === 'static' && value.value.startsWith('/'));

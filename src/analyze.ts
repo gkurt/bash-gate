@@ -5109,9 +5109,13 @@ class Walker {
     const unknownValues = parsed.unknownOptions.flatMap((name) => parsed.options[name] ?? []).filter((value) => value !== true);
     const configValues =
       program === 'git'
-        ? (parsed.options['-c'] ?? []).flatMap((value): Arg[] =>
-            value !== true && value.kind === 'static' ? [{ kind: 'static', value: value.value.slice(value.value.indexOf('=') + 1) }] : [],
-          )
+        ? [
+            ...(parsed.options['-c'] ?? []).flatMap((value): Arg[] =>
+              value !== true && value.kind === 'static' ? [{ kind: 'static', value: value.value.slice(value.value.indexOf('=') + 1) }] : [],
+            ),
+            // `--config-env`'s value, from a variable.
+            ...parsed.configs.filter((config) => config.kind === 'dynamic'),
+          ]
         : [];
     if ([...unknownValues, ...configValues].some((arg) => secret(arg, program !== 'git'))) return true;
     // Unless a long option the spec doesn't know may take one as the file it reads (`git add --pathspec-from-file .env`).
