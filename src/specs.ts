@@ -6755,7 +6755,7 @@ const programs: Record<string, CommandSpec> = {
   ),
   // They print their arguments as they are: a secret variable expanded in them, they print.
   'echo|printf': { copies: true },
-  'true|false|pwd|whoami|id|uname|which|seq|sleep|yes|nproc|uptime|tput|clear|printenv|ps|pgrep|df|free': {},
+  'true|false|pwd|whoami|id|uname|which|seq|sleep|yes|nproc|uptime|tput|clear|printenv|ps|pgrep|df|free|test|[|type': {},
 };
 
 /** The spec for a program by name, or `undefined` when it has none. */

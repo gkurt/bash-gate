@@ -513,6 +513,14 @@ const contentBlind =
 const gitConfigFile =
   /(^|\/)\.git\/(.+\/)?(config|config\.worktree)$|(^|\/)\.git\/(.+\/)?(remotes|branches)\/[^/]+$|(^|\/)\.gitmodules$|\/\.gitconfig$|\/\.config\/git\/config$|^\/etc\/gitconfig$/i;
 
+/**
+ * A package script as bun 1.4 runs it: it rewrites `npm run `, `yarn run ` and `pnpm run ` to `bun run `, and `npx `
+ * and `pnpx ` to `bun x `, as text (in a quoted word too), but not after a word character, `=` or `-`.
+ */
+function bunRewritten(script: string): string {
+  return script.replaceAll(/(^|[^\w=-])(?:npm|yarn|pnpm) run /g, '$1bun run ').replaceAll(/(^|[^\w=-])p?npx /g, '$1bun x ');
+}
+
 /** One part of a glob as a regular expression, its wildcards matching a leading dot too. */
 function globRegExp(part: string): RegExp {
   let source = '';
@@ -1108,7 +1116,7 @@ class Walker {
   }
 
   /** Where each static path in `args` really is, by its resolved absolute path (see `Invocation.realpaths`). */
-  realpaths(args: Arg[], ctx: Context, call: Call): Record<string, string | null> {
+  realpaths(args: Arg[], ctx: Context, call: Call, unsure?: Set<string>): Record<string, string | null> {
     const realpaths: Record<string, string | null> = {};
     if (!call.cwd?.startsWith('/')) return realpaths;
     for (const arg of args) {
@@ -1117,8 +1125,12 @@ class Walker {
       // A `..` after a symlink leads up from where the symlink does (`link/../x`), not back to where it is.
       const opened = this.openedPath(call.cwd, (arg as Extract<Arg, { kind: 'static' }>).value, call.home);
       // A symlink project code may have put on the way is no more than what it could write itself.
-      const unsure = opened === undefined || this.changed(resolved, ctx, 'links') === true || this.changed(opened, ctx, 'links') === true;
-      const real = unsure ? null : (this.files!.physical(opened) ?? null);
+      const changed = opened === undefined || this.changed(resolved, ctx, 'links') === true || this.changed(opened, ctx, 'links') === true;
+      const physical = changed ? undefined : this.files!.physical(opened);
+      // Where it really is may be anywhere: a symlink the script may have put there (a checkout brings them in), or an
+      // answer the filesystem didn't give. A write there may be to anywhere (`null`), and a read of a secret.
+      if (changed || physical === undefined) unsure?.add(resolved);
+      const real = physical ?? null;
       // Two words resolving alike may lead to different places: then neither is known.
       realpaths[resolved] = Object.hasOwn(realpaths, resolved) && realpaths[resolved] !== real ? null : real;
     }
@@ -3510,13 +3522,21 @@ class Walker {
       // function before a special builtin of its name: both are walked.
       for (const [name, script] of scripts.run) {
         this.dashSyntax(script, ctx, call, `${program} ${name}`);
+        if (program !== 'bun') {
+          this.code(script, shellState(state, cwd, 'sh'), ctx, call, `${program} ${name}`);
+          continue;
+        }
+        // bun rewrites other package managers' commands in the text (`npm run x` is `bun run x`) before it runs it,
+        // where exactly isn't followed: both are walked. What a reading runs as another did is there already.
         const before = this.analysis.invocations.length;
-        this.code(script, shellState(state, cwd, 'sh'), ctx, call, `${program} ${name}`);
-        if (program !== 'bun') continue;
-        // What the second reading runs as the first did is there already.
         const outer = this.again;
-        this.again = new Set(this.analysis.invocations.slice(before).map((invocation) => JSON.stringify(invocation)));
-        this.code(script, shellState(state, cwd, 'bash'), ctx, call, `${program} ${name}`);
+        for (const text of new Set([script, bunRewritten(script)])) {
+          for (const shell of ['sh', 'bash'] as const) {
+            if (this.analysis.invocations.length > before)
+              this.again = new Set(this.analysis.invocations.slice(before).map((invocation) => JSON.stringify(invocation)));
+            this.code(text, shellState(state, cwd, shell), ctx, call, `${program} ${name}`);
+          }
+        }
         this.again = outer;
       }
       followed = scripts.followed;
@@ -3948,6 +3968,10 @@ class Walker {
     const valid = (gitDir: string): boolean => {
       const head = readFile(`${gitDir}/HEAD`);
       if (head === undefined || !/^(ref:\s*refs\/|[0-9a-f]{40})/.test(head)) return false;
+      // A symlinked HEAD git takes only when its text starts `refs/`, which a filesystem's answers don't show.
+      const realDir = this.files!.realpath(gitDir);
+      const realHead = this.files!.physical(`${gitDir}/HEAD`);
+      if (realDir === undefined || realHead !== `${(realDir ?? gitDir) === '/' ? '' : (realDir ?? gitDir)}/HEAD`) return false;
       const common = commonOf(gitDir);
       return directory(`${common}/objects`) && directory(`${common}/refs`);
     };
@@ -4951,13 +4975,14 @@ class Walker {
       const dir = globDirectory(arg);
       return dir === undefined ? [] : [{ kind: 'static', value: dir }];
     });
-    const realpaths = this.files ? this.realpaths([...parsed.positionals, ...reads, ...writes, ...globbed], ctx, call) : undefined;
+    const unsure = new Set<string>();
+    const realpaths = this.files ? this.realpaths([...parsed.positionals, ...reads, ...writes, ...globbed], ctx, call, unsure) : undefined;
     const held = this.files ? this.secretHolders(program, parsed, reads, realpaths, ctx, call) : undefined;
     const redirectedReads = [...call.reads, ...ctx.reads];
-    if (this.readsSecrets(program, argv, parsed, redirectedReads, call, realpaths, held)) effects.add('secrets:read');
+    if (this.readsSecrets(program, argv, parsed, redirectedReads, call, realpaths, held, unsure)) effects.add('secrets:read');
     // A secret it only expands in part (`echo ${#GITHUB_TOKEN}`) it doesn't print whole, unless it reads one otherwise.
     const whole =
-      !call.partial || this.readsSecrets(program, argv, parsed, redirectedReads, { ...call, secrets: undefined }, realpaths, held);
+      !call.partial || this.readsSecrets(program, argv, parsed, redirectedReads, { ...call, secrets: undefined }, realpaths, held, unsure);
     if (effects.has('secrets:read') && whole && copies(program, argv, parsed)) effects.add('secrets:print');
     if (ctx.captured) effects.delete('secrets:print');
     // Under `set -x`, Bash traces each expansion to the script's error output, whatever the command's output does.
@@ -5074,6 +5099,7 @@ class Walker {
     call: Call,
     realpaths: Record<string, string | null> | undefined,
     held?: Set<string>,
+    unsure?: Set<string>,
   ): boolean {
     if (parsed.effects.has('secrets:read')) return true;
     // What the filesystem shows holds a secret, of what it reads: a git config with a credential, a directory it reads
@@ -5102,6 +5128,8 @@ class Walker {
       const rest = tildeRest(arg.value) ?? (call.cwd === undefined && !/^[/~]/.test(arg.value) ? `/${arg.value}` : undefined);
       if (rest !== undefined && secretSuffix(rest)) return true;
       const real = resolved && realpaths?.[resolved];
+      // Where it really is may be anywhere (a symlink a checkout brought in): any file, a secret among them.
+      if (resolved !== undefined && unsure?.has(resolved)) return true;
       // `HEAD:.env`, `:.env`, and a stage of the index, `:0:.env`.
       const revision = arg.value.replace(/^:[0-3]:/, ':');
       const revised = program === 'git' && revision.includes(':') ? revision.slice(revision.indexOf(':') + 1) : undefined;

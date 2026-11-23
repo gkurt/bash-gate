@@ -525,7 +525,15 @@ describe('invocations', () => {
         '/bare/bunfig.toml': null,
         ...npmConfigs,
       },
-      realpaths: { '/repo': '/repo', '/bare': '/bare', '/repo/node_modules/.modules.yaml': '/repo/node_modules/.modules.yaml' },
+      realpaths: {
+        '/repo': '/repo',
+        '/bare': '/bare',
+        '/repo/node_modules/.modules.yaml': '/repo/node_modules/.modules.yaml',
+        // What the analysis resolves as a possible path (a word a reader may take for a file), answered as absent.
+        ...Object.fromEntries(
+          ['before', 'lint', 'after', 'check', 'node', '-e', '1', 'f', 'test', '--silent'].map((name) => [`/repo/${name}`, null]),
+        ),
+      },
     });
     const run = (source: string) => {
       const analysis = analyze(source, { cwd: '/repo', fs });
@@ -639,6 +647,7 @@ describe('invocations', () => {
         '/repo': '/repo',
         '/repo/package.json': '/repo/package.json',
         '/repo/node_modules/.modules.yaml': '/repo/node_modules/.modules.yaml',
+        '/repo/ok': null,
       },
     });
     const environment = { cwd: '/repo', fs };
@@ -650,7 +659,7 @@ describe('invocations', () => {
   test('a command of a pipeline reads what the others may write, but not what it writes itself afterwards', () => {
     const fs = snapshot({
       files: { '/repo/package.json': JSON.stringify({ scripts: { test: 'cat ok; ./build.sh' } }), ...npmConfigs },
-      realpaths: { '/repo': '/repo', '/repo/package.json': '/repo/package.json' },
+      realpaths: { '/repo': '/repo', '/repo/package.json': '/repo/package.json', '/repo/ok': null },
     });
     const findings = (source: string) => analyze(source, { cwd: '/repo', fs }).findings.map((finding) => finding.kind);
     expect(findings('npm test | cat')).toEqual([]);

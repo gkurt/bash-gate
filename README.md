@@ -119,7 +119,10 @@ const policy: Policy = {
   in `env`), `~` globs match absolute paths under it, and the other way round. Another user's home (`~root`) may be
   anywhere. Relative globs (`src/**`, `../**`) also match paths from where the script starts, when `cwd` was given as
   an absolute path (and from its real path, with a filesystem). Without it, an absolute path may be anywhere against
-  the start, so it may match a deny or ask rule's relative glob. Deny and ask rules match in any case, and `.git` by
+  the start, so it may match a deny or ask rule's relative glob. An allow rule's relative glob matches only paths that
+  stay under the start (`**/*.log` doesn't match `../x.log`). A glob argument spelled as a rule's glob (`rm -rf /*`
+  against `/*`) matches it, whatever it expands to. A program with no spec may write files no one names
+  (`install x ~/.bashrc`), so a `writes` deny or ask rule may match it. Deny and ask rules match in any case, and `.git` by
   its Windows short name `GIT~1`, as a filesystem that ignores case takes them. They also match a path as Windows
   names the file: `\` as `/`, and a name without the dots, spaces or stream it ends in (`.git./config`,
   `.git::$INDEX_ALLOCATION`). A path with a drive letter (`C:/…`) may be anywhere. A command's program in another case or

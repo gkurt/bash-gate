@@ -206,7 +206,12 @@ export function matchRule(rule: Rule, invocation: Invocation, start: Start = {})
   if (rule.command !== undefined) and(matchCommand(rule.command, invocation));
   if (rule.options && result > 0) and(matchOptions(rule.options, invocation, all));
   if (rule.args && result > 0) and(matchPaths(rule.args, invocation.positionals, invocation, all, start));
-  if (rule.writes && result > 0) and(matchPaths(rule.writes, invocation.writes, invocation, all, start));
+  if (rule.writes && result > 0) {
+    const named = matchPaths(rule.writes, invocation.writes, invocation, all, start);
+    // A program with no spec may write files no one can name (`install x ~/.bashrc`): they may be any.
+    const unnamed = invocation.kind === 'external' && !invocation.specified;
+    and(unnamed ? (all ? (Math.min(named, 1) as Tri) : (Math.max(named, 1) as Tri)) : named);
+  }
   if (rule.outputs && result > 0) and(matchPaths(rule.outputs, invocation.outputs, invocation, all, start));
   if (rule.effects && result > 0) and(matchEffects(rule.effects, invocation, all));
   return result;
@@ -287,8 +292,19 @@ function matchPaths(globs: string[], args: Arg[], invocation: Invocation, all: b
   const relative = globs.some(anchored);
   const { realpaths } = invocation;
   let result: Tri = all ? 2 : 0;
+  // An allow rule's relative glob matches only a path from the start that stays there: `**` is no `../..`.
+  const fits = (glob: string, form: string) =>
+    !all || (anchored(glob) ? anchored(form) && form !== '..' && !form.startsWith('../') : !anchored(form));
   for (const arg of args) {
     if (arg.kind === 'dynamic') {
+      // A glob written as a rule's (`rm -rf /*`) matches it whatever it expands to, and so does its text when it
+      // matches nothing.
+      if (!all && arg.reason === 'glob' && arg.pattern !== undefined) {
+        const placed = resolvePath(invocation.cwd, arg.pattern, invocation.home);
+        const local = placed?.startsWith('/') && start.cwd !== undefined ? relativePath(placed, start.cwd) : undefined;
+        const forms = [arg.pattern, placed, local, placed === undefined ? undefined : tildePath(placed, invocation.home)];
+        if (forms.some((form) => typeof form === 'string' && globs.includes(form))) return 2;
+      }
       result = 1;
       continue;
     }
@@ -326,8 +342,8 @@ function matchPaths(globs: string[], args: Arg[], invocation: Invocation, all: b
     // So does every other name there (`~/.BASHRC`), for the globs spelled in lower case.
     // Unicode's case folding takes `ſ` (long s) as `s`, which `toLowerCase` leaves as it is.
     if (!all) forms.push(...forms.flatMap((form) => [foldCase(form), foldCase(form.toLowerCase().replaceAll('ſ', 's'))]));
-    const matches = patterns.some((pattern) => forms.some((form) => pattern.test(form)));
-    const realMatches = patterns.some((pattern) => real.some((form) => pattern.test(form)));
+    const matches = patterns.some((pattern, i) => forms.some((form) => fits(globs[i]!, form) && pattern.test(form)));
+    const realMatches = patterns.some((pattern, i) => real.some((form) => fits(globs[i]!, form) && pattern.test(form)));
     if (all && (!matches || (realpaths !== undefined && !realMatches))) return 0;
     if (!all && matches) return 2;
     // Windows also names a file by an 8.3 short name (`BASHRC~1` is `.bashrc`), which may be any name it shortens.

@@ -22,7 +22,9 @@ The integration may provide `fs`, the filesystem as it is before the command run
 list directories, and `realpath` and `lstat` to resolve paths. Each is optional. Each answers `null`, or throws
 `ENOENT`, `ENOTDIR` or `EISDIR`, when nothing is there (for `realpath`, with `lstat` telling a dangling symlink from
 nothing), and `undefined` when it doesn't know. They use `/`-separated paths, and other errors propagate to the
-caller. An unknown answer, or a missing method, is an `unknown-file` finding, so it can't lead to an allow; `check`
+caller. An unknown answer, or a missing method, is an `unknown-file` finding, so it can't lead to an allow, except
+where a real path is unknown: then the file may be anywhere, which a write rule may match and a read may be of a
+secret (`secrets:read`), as after a checkout that may bring in a symlink; `check`
 throws on a promise, and `checkAsync` fetches unknown answers and analyses again. Without `fs`, the limits below apply.
 
 The answers describe the filesystem before the command, which the command may change. A file the script may write

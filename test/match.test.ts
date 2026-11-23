@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { analyze, deny, matchRule, type Tri } from '#src/index.ts';
+import { allow, analyze, check, deny, matchRule, type Decision, type Tri } from '#src/index.ts';
 
 // A gate that maps invocations to actions of its own matches them with `matchRule`, outside any policy.
 
@@ -24,4 +24,25 @@ test.each<[string, string, Tri]>([
   const analysis = analyze(source, { cwd: '/repo' });
   const best = Math.max(0, ...analysis.invocations.map((invocation) => matchRule(deny(command), invocation, analysis)));
   expect(best).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['install -m644 x ~/.bashrc', 'ask'],
+  ['iconv -o ~/.bashrc x', 'ask'],
+  ['someunknowntool --out ~/.bashrc', 'ask'],
+  ['echo hi > src/x', 'allow'],
+])('a program with no spec may write any file a write rule names: `%s` → %s', (source, expected) => {
+  const policy = { rules: [deny({ writes: ['/home/me/.*', '/home/me/.*/**'] })], default: 'allow' as const };
+  // A rule that only may match asks.
+  expect(check(source, policy, { cwd: '/home/me/proj', env: { HOME: '/home/me' } }).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['rm ../../../etc/x.log', 'ask'],
+  ['rm /var/log/syslog.log', 'ask'],
+  ['rm ~/.config/x.log', 'ask'],
+  ['rm logs/x.log', 'allow'],
+])("an allow rule's relative `**` glob matches no path outside the start: `%s` → %s", (source, expected) => {
+  const policy = { default: 'ask' as const, rules: [allow('rm', { args: ['**/*.log'] })] };
+  expect(check(source, policy, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
 });
