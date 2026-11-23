@@ -354,9 +354,28 @@ export function printsEnvironment(program: string | null, argv: Arg[], runs: boo
   }
 }
 
-/** Whether a jq filter reads the environment (`env`, `$ENV`) or a file as data (`import "f" as $x`); `{env: …}` is a key. */
+/**
+ * Whether a jq filter reads the environment (`env`, `$ENV`) or a file as data (`import "f" as $x`). `env:` is a key only
+ * where an object's key goes (`{env: 1}`, `{a: 1, env: 2}`); in a slice it's evaluated (`.[env:]`).
+ */
 export function jqReadsEnvironment(filter: string): boolean {
-  return /\$\s*ENV\b|(^|[^\w$.])env\b(?!\s*:)|\b(import|include)\b/.test(filter);
+  if (/\$\s*ENV\b|\b(import|include)\b/.test(filter)) return true;
+  for (const match of filter.matchAll(/(^|[^\w$.])env\b/g)) {
+    const at = match.index + match[1]!.length;
+    if (!/^env\s*:(?!:)/.test(filter.slice(at)) || !keyPlace(filter.slice(0, at))) return true;
+  }
+  return false;
+}
+
+/** Whether what comes next in a jq filter after `before` is an object's key: right after a `{` or a `,` inside one. */
+function keyPlace(before: string): boolean {
+  if (!/[{,]\s*$/.test(before)) return false;
+  const open: string[] = [];
+  for (const char of before) {
+    if ('{[('.includes(char)) open.push(char);
+    else if ('}])'.includes(char)) open.pop();
+  }
+  return open.at(-1) === '{';
 }
 
 /**

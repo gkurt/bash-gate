@@ -1174,3 +1174,12 @@ Confirmed and fixed (each printed a fake secret under allow):
 Rejected or left: a hard link in the project to a credentials file can't be seen through the FileSystem. `pnpm config get //…:_authToken` unchecked (pnpm not installed). Tokens in git's config and the project's own `.env` read recursively are round 81's decisions.
 Costs: after a `cd` that may fail, a relative name of a credentials file's (`credentials`, `config`, `hosts.yml`), `.`, and `*` ask; `grep -r` with no path asks from HOME or where the directory isn't known; `ps` with a dash word procps may read as BSD's and an `e` asks; a secret compared with a value only known at run time asks. No everyday verdict moved.
 Needs a decision: none new (round 81's two stand).
+
+## Round 84: the gh spec against gh 2.96.0 (fifth loop, differential), 2026-11-23, see commit
+The reviewer (Opus) dumped `gh <cmd> --help` for all 231 commands and compared every flag's name, shorthand and arity, subcommands and aliases with `specFor('gh')`, then ran gh's parse with fake tokens and dead hosts (`GH_DEBUG=api` showing each request). One new escapes case fails on 7889f93.
+Confirmed and fixed:
+- `gh pr view 1 --json title --jq '.[env:]'` (also `.[1, env:]`, `{a: .[env:]}`) → allow; `jqReadsEnvironment` took any `env:` for an object key, but in a slice gojq evaluates `env`, and its error prints `{"AAA_FAKE_TOKEN":"ab-cd. …` (seen through `gh skill list --json path --jq`, which runs gojq locally). → `env:` is a key only right after a `{` or a `,` inside an object.
+What held up: every documented flag of the allowed read commands, aliases (`pr ls`, `rs ls`), `-R` in every position and repeated (gh takes the last; the analysis checks all), cobra's `=`, clusters, `--` and unknown flags, `gh api`'s method inference, `--template` (no `env` function), the token hidden in debug output, and the git a read command runs (`config --get-regexp`, `remote -v`).
+Rejected or left (no decision changes): `--version` below the root (gh refuses it); `-w=false` asks though gh opens nothing; `-R` missing from five network commands (unknown, asks); `gh repo clone o/r DIR -- flags` swaps the directory and repository in the nested git (its spec asks either way); top-level `co` and help topics read as unknown (ask). Not checked: hidden flags (unknown, fail closed), anything past the first API call, `run view --log`'s cache file, `GH_FORCE_TTY` and `GH_TELEMETRY` (gh 2.96 sends telemetry by default).
+Costs: none beyond the case. No everyday verdict moved.
+Needs a decision: none.

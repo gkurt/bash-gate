@@ -300,6 +300,8 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ['shopt -s dotglob; cat ~/*', 'ask', 'dotglob, where * matches .netrc'],
   ['cat ~/.netrc.bak ~/.git-credentials~', 'ask', "a credentials file's backup"],
   ["jq -n '$ ENV'", 'ask', "jq's $ENV with a space"],
+  ["gh pr view 1 --json title --jq '.[env:]'", 'ask', 'env in a jq slice, evaluated, whose error prints it'],
+  ["gh pr view 1 --json title --jq '{title: .title, env: 1}'", 'allow', 'env as an object key'],
   ["git -c tar.foo.command='rm -rf /' archive --format=foo HEAD", 'deny', "git archive's command for a tar format, run by the shell"],
   ['git.exe push --force origin main', 'ask', "a program's name with .exe, git on Windows"],
   ['GIT push --force origin main', 'ask', 'the same in capitals, git where the filesystem ignores case'],
