@@ -2996,6 +2996,12 @@ class Walker {
           const unknown = state.cases.has(variable) && current === undefined && on.length === 0 && cleared.size < 3;
           if (after.length === 1) state.cases.set(variable, after[0]);
           else if (!unknown) state.cases.delete(variable);
+          // With no value, declare still runs Bash's hook for POSIXLY_CORRECT: unset, it leaves POSIX mode (expand_aliases
+          // off); as an array (empty, so set), it enters it. Which it does isn't followed: both are unknown after it.
+          if (!match[2] && variable === 'POSIXLY_CORRECT' && name !== 'export' && name !== 'readonly') {
+            maybePosix(state, true);
+            maybePosix(state, false);
+          }
           if (flags.includes('n') && name !== 'export' && name !== 'readonly') {
             // A nameref: its value is the name of the variable it stands for, which isn't assigned. (`export -n`
             // takes the export away.) Each read of it reads that variable, subscript and all: `a[$(ls)]` runs `ls`.
@@ -3378,6 +3384,8 @@ class Walker {
       }
       if (name.includes('/')) continue;
       if (flags.has('p')) state.hashed.set(name, path);
+      // Bash hashes nothing for a name a function or builtin has (an entry `-p` gave stays), and one may be turned off.
+      else if (state.hashed.has(name) && (builtins.has(name) || state.functions.has(name))) state.hashed.set(name, undefined);
       else state.hashed.delete(name);
     }
   }
