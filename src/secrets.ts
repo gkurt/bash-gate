@@ -16,7 +16,7 @@ const secretNames =
 /** `.env` files that hold no secret: templates (names and placeholders), and source files named after them. */
 const notSecret = /^\.env(\.[^.]+)*?\.((example|sample|template|dist|defaults)|(d\.)?[cm]?[jt]sx?|py|rb|go|rs)$/;
 
-/** Files named for what they hold in the directory they're in: `.aws/credentials`, `.kube/config`. */
+/** Files named for what they hold in the directory they're in (`.aws/credentials`, `.kube/config`), and their backups. */
 const secretPaths = new RegExp(
   `(^|/)(${[
     String.raw`\.aws/(credentials|sso/cache/.+|cli/cache/.+)`,
@@ -47,7 +47,7 @@ const secretPaths = new RegExp(
     String.raw`\.wrangler/config/default\.toml`,
     String.raw`etc/ssl/private/.+`,
     String.raw`proc/[^/]+(/task/[^/]+)?/environ`,
-  ].join('|')})$`,
+  ].join('|')})(~|.(bak|orig|old|save|backup))?$`,
   's',
 );
 
@@ -152,19 +152,32 @@ export function secretGlob(glob: string, dots = false, anywhere = false): boolea
       .replaceAll('*', any);
   if (secretFile(filled('')) || secretFile(filled('x'))) return true;
   const named = parts.filter(Boolean);
+  if (named.length === 0) return false;
   const own = /[^*?[\]]/.test(named.at(-1) ?? '');
+  const matchers = named.map((part) => (part === '**' ? undefined : globPart(part, dots)));
+  // The glob's parts from `g` on against the example's from `e` to its end: `**` stands for any number of directories,
+  // a hidden one too, and the file may be a backup of one (`id_rsa.bak`).
+  const fits = (example: string[], g: number, e: number): boolean => {
+    if (g === named.length) return e === example.length;
+    const matcher = matchers[g];
+    if (matcher === undefined)
+      return Array.from({ length: example.length - e + 1 }, (_, k) => e + k).some((at) => fits(example, g + 1, at));
+    if (e === example.length) return false;
+    const part = example[e]!;
+    const last = e === example.length - 1;
+    const matches = part === '*' || matcher.test(part) || (last && backups.some((suffix) => matcher.test(part + suffix)));
+    return matches && fits(example, g + 1, e + 1);
+  };
   return examples.some((example) => {
     if (example.length === 1 && !own && !dots) return false;
-    // Where it starts may be any directory (`anywhere`): its parts are the end of an example's.
-    if (named.length < example.length) {
-      if (!anywhere || named.length === 0) return false;
-      const end = example.slice(-named.length);
-      return end.every((part, i) => part === '*' || globPart(named[i]!, dots).test(part));
-    }
-    const tail = named.slice(-example.length);
-    return example.every((part, i) => part === '*' || globPart(tail[i]!, dots).test(part));
+    // Its first parts may stand for the directories above the example's, or (`anywhere`) where it starts for one of
+    // the example's own.
+    return named.some((_, skip) => fits(example, skip, 0)) || (anywhere && example.slice(1).some((_, k) => fits(example, 0, k + 1)));
   });
 }
+
+/** What a backup of a file adds to its name, as `secretNames` reads it. */
+const backups = ['~', '.bak', '.orig', '.old', '.save', '.backup'];
 
 /**
  * A glob with what the checks below don't read made wider, as Bash may match more with it: an escaped character as
@@ -201,7 +214,9 @@ function loosened(glob: string): string {
       continue;
     }
     const set = glob.slice(i, j + 1);
-    out += classes || /^\[[!^]/.test(set) ? '?' : set.replaceAll(/\\([\s\S])/g, '$1');
+    // A range may hold more than its bounds' case says (`[A-z]` holds `_`): read as `?`.
+    const ranged = /[^[]-[^\]]/.test(set.slice(1, -1));
+    out += classes || ranged || /^\[[!^]/.test(set) ? '?' : set.replaceAll(/\\([\s\S])/g, '$1');
     i = j;
   }
   return out;

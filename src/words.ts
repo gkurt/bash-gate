@@ -219,8 +219,9 @@ function resolvePart(part: WordPart | DoubleQuotedChild, lookup: Lookup, quoted:
     case 'SimpleExpansion':
       return [[expand(part.text.slice(1), lookup, quoted)]];
     case 'ParameterExpansion': {
-      // `"$@"` and `"${a[@]}"` are as many words as there are elements, quoted or not.
-      const many = part.parameter === '@' || part.index?.value === '@';
+      // `"$@"` and `"${a[@]}"` are as many words as there are elements, quoted or not, and so may be what names them
+      // (`"${!prefix@}"`, `"${!r}"` with `r='a[@]'`) or what an operator puts in their place (`"${u:-${a[@]}}"`).
+      const many = part.parameter === '@' || part.index?.value === '@' || part.prefix === '!' || part.text.includes('@');
       if (part.prefix || part.index || part.operation) return [[{ kind: 'dynamic', reason: 'variable', split: !quoted || many }]];
       return [[expand(part.parameter, lookup, quoted)]];
     }

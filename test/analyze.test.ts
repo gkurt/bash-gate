@@ -199,6 +199,14 @@ describe('options', () => {
       expect(analyze(`${name}=x true`).findings.map((finding) => finding.kind)).toContain('sensitive-variable');
   });
 
+  test("a temporary assignment doesn't take the variable's case attribute", () => {
+    const echoed = (source: string) => analyze(source).invocations.find((invocation) => invocation.program === 'echo')!.argv[1];
+    expect(echoed("declare -u x; x=ab eval 'echo $x'")!.kind).toBe('dynamic');
+    expect(echoed('declare -u x; x=ab export x; echo $x')!.kind).toBe('dynamic');
+    expect(echoed('declare -l x; f() { x=CD; echo $x; }; x=AB f')!.kind).toBe('dynamic');
+    expect(echoed('declare -u x; x=ab; echo $x')).toEqual({ kind: 'static', value: 'AB' });
+  });
+
   test('flock -c and script -c run their code with SHELL as the environment passes it, else /bin/sh', () => {
     const kinds = (source: string, env?: Record<string, string>) => analyze(source, { env }).findings.map((finding) => finding.kind);
     expect(kinds('flock lk -c "printf f7"', { SHELL: '/usr/bin/fish' })).toContain('dynamic-script');

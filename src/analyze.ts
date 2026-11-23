@@ -385,7 +385,7 @@ const setOptions = new Set(
  * (prompt strings and `PROMPT_COMMAND` are walked as code instead).
  */
 const sensitive =
-  /^(PATH|PWD|POSIXLY_CORRECT|MAGIC|RIPGREP_CONFIG_PATH|BASH_FUNC_.+|EXECIGNORE|BASH_ENV|ENV|IFS|SHELLOPTS|BASHOPTS|BASH_LOADABLES_PATH|TEXTDOMAIN|TEXTDOMAINDIR|CDPATH|HOME|ZDOTDIR|TMPDIR|XDG_CONFIG_HOME|XDG_CACHE_HOME|XDG_DATA_HOME|LD_[A-Z_]+|DYLD_[A-Z_]+|OPENSSL_\w+|SSL_CERT_(FILE|DIR)|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|COREPACK_\w+|BUN_CONFIG_\w+|BUN_INSTALL\w*|GIT_[A-Z0-9_]+|GH_(PAGER|EDITOR|BROWSER|CONFIG_DIR|PATH|HOST|REPO)|(HTTPS?|ALL)_PROXY|(https?|all)_proxy|BROWSER|PAGER|MANPAGER|MANOPT|SHELL|GCONV_PATH|GNUPGHOME|SSLKEYLOGFILE|GNUTLS_KEYLOGFILE|BUN_INSPECT\w*|BIOME_LOG_PATH|(HOST_|TARGET_)?(CC|CXX|CPP|AR|LD|RANLIB)(_\w+)?|(HOST_|TARGET_)?(C|CXX|CPP|LD)FLAGS(_\w+)?|pnpm_config_\w+|PNPM_CONFIG_\w+|EDITOR|VISUAL|LESS|LESSOPEN|LESSCLOSE|LESSKEY\w*|NODE_OPTIONS|BUN_OPTIONS|CARGO_[A-Z0-9_]+|RUSTC(_WRAPPER|_WORKSPACE_WRAPPER)?|RUSTDOC|RUSTFLAGS|RUSTDOCFLAGS|RUSTUP_TOOLCHAIN|RUSTUP_HOME|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|SUDO_ASKPASS|[Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_\w+|FUNCNEST|HISTFILE|HISTFILESIZE|PKG_CONFIG\w*|CMAKE\w*|PROTOC\w*|PYO3_\w+|LIBCLANG_PATH|CLANG_PATH|LLVM_CONFIG_PATH|BINDGEN_\w+|KUBECONFIG|KUBERC|KUBECTL_\w+|KUBE_EDITOR|KUBECACHEDIR|HELM_\w+|TF_CLI_ARGS\w*|TF_CLI_CONFIG_FILE|TERRAFORM_CONFIG|TF_DATA_DIR|TF_PLUGIN_CACHE\w*|TF_REATTACH_PROVIDERS|TF_STACKS_\w+|TF_LOG_PATH|TF_WORKSPACE|TAR_OPTIONS|RSYNC_RSH|RSYNC_CONNECT_PROG|WGETRC|CURL_HOME|ZIPOPT)$/;
+  /^(PATH|PWD|POSIXLY_CORRECT|MAGIC|RIPGREP_CONFIG_PATH|BASH_FUNC_.+|EXECIGNORE|BASH_ENV|ENV|IFS|SHELLOPTS|BASHOPTS|BASH_LOADABLES_PATH|TEXTDOMAIN|TEXTDOMAINDIR|CDPATH|HOME|ZDOTDIR|TMPDIR|XDG_CONFIG_HOME|XDG_CACHE_HOME|XDG_DATA_HOME|LD_[A-Z_]+|DYLD_[A-Z_]+|OPENSSL_\w+|SSL_CERT_(FILE|DIR)|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|COREPACK_\w+|BUN_CONFIG_\w+|BUN_INSTALL\w*|GIT_[A-Z0-9_]+|GH_(PAGER|EDITOR|BROWSER|CONFIG_DIR|PATH|HOST|REPO)|(HTTPS?|ALL)_PROXY|(https?|all)_proxy|BROWSER|PAGER|MANPAGER|MANOPT|SHELL|GCONV_PATH|GNUPGHOME|SSLKEYLOGFILE|GNUTLS_KEYLOGFILE|BUN_INSPECT\w*|BIOME_LOG_PATH|(HOST_|TARGET_)?(CC|CXX|CPP|AR|LD|RANLIB)(_\w+)?|(HOST_|TARGET_)?(C|CXX|CPP|LD)FLAGS(_\w+)?|pnpm_config_\w+|PNPM_CONFIG_\w+|EDITOR|VISUAL|LESS|LESSOPEN|LESSCLOSE|LESSKEY\w*|NODE_OPTIONS|BUN_OPTIONS|CARGO_[A-Z0-9_]+|RUSTC(_WRAPPER|_WORKSPACE_WRAPPER)?|RUSTDOC|RUSTFLAGS|RUSTDOCFLAGS|RUSTUP_TOOLCHAIN|RUSTUP_HOME|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|SUDO_ASKPASS|[Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_\w+|FUNCNEST|HISTFILE|HISTFILESIZE|PKG_CONFIG\w*|CMAKE\w*|PROTOC\w*|PYO3_\w+|LIBCLANG_PATH|CLANG_PATH|LLVM_CONFIG_PATH|BINDGEN_\w+|KUBECONFIG|KUBERC|KUBECTL_\w+|KUBE_EDITOR|KUBECACHEDIR|HELM_\w+|TF_CLI_ARGS\w*|TF_CLI_CONFIG_FILE|TERRAFORM_CONFIG|TF_DATA_DIR|TF_PLUGIN_CACHE\w*|TF_REATTACH_PROVIDERS|TF_STACKS_\w+|TF_LOG_PATH|TF_WORKSPACE|TAR_OPTIONS|RSYNC_RSH|RSYNC_CONNECT_PROG|WGETRC|CURL_HOME|ZIPOPT|GLOBIGNORE)$/;
 
 /** Redirections that may leave the shell's output or errors on a file opened for reading: `1<f`, `<>`, `1>&3`. */
 const opensOutputs = /\d<(?![<(])|<>|>&\s*[3-9]/;
@@ -1626,10 +1626,14 @@ class Walker {
           if (part.type !== 'ParameterExpansion') continue;
           // A backslash in them escapes only what it escapes in double quotes; before anything else it's gone too. `$$`
           // is the shell's PID, so a `"` after it starts no `$"…"`.
-          const bare = part.text.replaceAll(/\\[\s\S]|\$\$|\$?"((?:\\[\s\S]|[^"\\])*)"/g, (m, inner?: string) =>
-            inner === undefined ? m : inner.replaceAll(/\\([^$`"\\\n])/g, '$1'),
-          );
-          if ((bare.match(expansion)?.length ?? 0) > (part.text.match(expansion)?.length ?? 0))
+          // A `'` in them is text, but Bash skips what's between two as it reads them, where the parser may take `$'` for
+          // a string that hides what follows (`"${u:-'$'"$"("ls)"}"` runs `ls`): read again with them escaped.
+          const bare = part.text
+            .replaceAll(/\\[\s\S]|\$\$|\$?"((?:\\[\s\S]|[^"\\])*)"/g, (m, inner?: string) =>
+              inner === undefined ? m : inner.replaceAll(/\\([^$`"\\\n])/g, '$1'),
+            )
+            .replaceAll("'", "\\'");
+          if ((bare.match(expansion)?.length ?? 0) > (part.text.match(expansion)?.length ?? 0) || part.text.includes("$'"))
             this.expansions(bare, state, ctx, this.at(ctx, state, part), 'parameter', true);
           // And `$'…'` in it stands for what it decodes to, which is expanded: `"${x:-$'\x24(ls)'}"` runs `ls`.
           const decoded = decodeAnsiC(part.text);
@@ -3818,6 +3822,12 @@ class Walker {
       if (arg.kind !== 'dynamic' || arg.reason !== 'glob' || arg.pattern === undefined) continue;
       const pattern = resolvePath(cwd, arg.pattern, call.home);
       if (pattern === undefined) continue;
+      // What its listings show it matches: a file named as a secret, or a symlink to one (`cat *` beside `id_rsa`).
+      const listed = this.files!.lists ? this.globMatches(pattern, !!call.dots) : undefined;
+      if (listed?.some((path) => secretFile(path, false) || this.leadsToSecret(path))) {
+        held.add(arg.pattern);
+        continue;
+      }
       const parts = pattern.split('/').filter(Boolean);
       const known = [...family, `${cwd}/.git/config`, `${cwd}/.git/config.worktree`, `${cwd}/.gitmodules`];
       const suspects = known.filter((path) => globFits(parts, path));
@@ -3867,11 +3877,17 @@ class Walker {
     return family;
   }
 
+  /** Whether `path` is a symlink to what holds secrets, by the filesystem. */
+  leadsToSecret(path: string): boolean {
+    const real = this.files!.realpath(path);
+    return typeof real === 'string' && real !== path && (secretFile(real, false) || secretDirectory(real));
+  }
+
   /**
-   * The paths an absolute glob matches, by the listings, its wildcards matching a leading dot too; `undefined` where a
-   * listing isn't known, or there are more than the analysis looks at.
+   * The paths an absolute glob matches, by the listings, its wildcards matching a leading dot when `dots`; `undefined`
+   * where a listing isn't known, or there are more than the analysis looks at.
    */
-  globMatches(pattern: string): string[] | undefined {
+  globMatches(pattern: string, dots = true): string[] | undefined {
     const files = this.files!;
     if (!files.lists) return undefined;
     let paths = [''];
@@ -3885,7 +3901,10 @@ class Walker {
       for (const path of paths) {
         const names = files.readDirectory(path || '/');
         if (names === undefined) return undefined;
-        for (const name of names ?? []) if (matcher.test(name)) next.push(`${path}/${name}`);
+        for (const name of names ?? []) {
+          if (!dots && name.startsWith('.') && !part.startsWith('.')) continue;
+          if (matcher.test(name)) next.push(`${path}/${name}`);
+        }
       }
       if (next.length > 1000) return undefined;
       paths = next;
@@ -3925,8 +3944,7 @@ class Walker {
         if (matcher && !matcher.ignores(relative) && files.readDirectory(child) === null) continue;
         if (secretFile(child, false)) return true;
         if ((gitConfigFile.test(child) || family.has(child)) && this.gitConfigHolds(child, true, ctx, call)) return true;
-        const real = files.realpath(child);
-        if (typeof real === 'string' && real !== child && (secretFile(real, false) || secretDirectory(real))) return true;
+        if (this.leadsToSecret(child)) return true;
         queue.push([child, depth + 1]);
       }
     }
@@ -4919,7 +4937,11 @@ class Walker {
     } else if (sensitive.test(variable)) {
       this.finding(ctx, 'sensitive-variable', `Setting ${variable} changes what runs or how`, call.span);
     }
-    if (bash && state.cases.has(variable)) value = cased(value, state.cases.get(variable));
+    // A command's temporary environment takes no case attribute (`declare -u x; x=ab eval 'echo $x'` prints `ab`), nor
+    // what a function it calls assigns to one of them, but what a builtin keeps of it does (`x=ab export x`): either
+    // may be what's read.
+    if (bash && state.cases.has(variable))
+      value = !shell || ctx.temporary?.has(variable) ? { kind: 'dynamic' } : cased(value, state.cases.get(variable));
     if (!bash || !state.integers.has(variable)) return value;
     // An integer variable evaluates what it's assigned as arithmetic, so that's what it holds.
     // One that may not have the attribute may hold the text itself, which arithmetic later evaluates as it is then.

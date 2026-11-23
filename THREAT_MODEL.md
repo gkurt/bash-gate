@@ -194,7 +194,8 @@ execs kill the process, and so does any x32 system call.
   program reads whole (`grep -r`, `rg`, `diff -r`, `git grep --no-index`, `cp -rL`) is a secret read when its listing, past
   `node_modules` and `.git/objects`, holds a file named as one, a symlink into one, or such a git config; rg's skips
   hidden names without `--hidden`, `-uu` or a `-g` glob that picks files. One deeper than 16 levels or
-  wider than 20,000 directories may hold one. Without listings, only names count. `secrets:print` trusts that the programs a spec marks `copies` print what they read unchanged, and
+  wider than 20,000 directories may hold one. A glob is a secret read when its listings show it matching one, a
+  symlink to one included. Without listings, only names count. `secrets:print` trusts that the programs a spec marks `copies` print what they read unchanged, and
   that output redirected to a file, piped into a program that doesn't copy it, or captured by a substitution doesn't
   reach the script's output. `grep` prints the lines it matches whole, unless it only tests, counts or names files
   (`-q`, `-c`, `-l`); `sed`, `awk` and `jq` print a secret when their script may pass a line or value through unchanged

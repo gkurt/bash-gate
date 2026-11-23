@@ -169,6 +169,8 @@ export const scripts = [
   "$'\\x{63}\\x{161}t' a; {s..s..+1}ort b; ls c{+0..1} {01..02} {-01..1}",
   'x=ls; x=cat export x; $x a; y=ls; y=sort declare -r y; $y b; w=ls; w=cat declare w; $w d',
   'x=cat; unset -n x; $x a; y=ls; export +i y=sort; $y b; z=ls; export z; export +x z; /bin/bash -c \'grep "$z"\'',
+  `a=(q z); cat "x\${u:-\${a[@]}}"; r='a[@]'; ls "\${!r}"; f() { sort "x\${1+$@}"; }; f p q; ab=1 ac=2; grep "\${!a@}"`,
+  `echo "\${u:-'$'"$"("cat m)"}" "\${u:-'$'$(ls l)}" "\${u:-b' $'c\\\\$"""$"("sort n)"}"`,
 ];
 
 /** Scripts that run what the analysis can't see, behind a finding: the finding must account for it. */

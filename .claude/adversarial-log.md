@@ -1369,3 +1369,18 @@ Needs a decision: none.
 
 ## Differential run K: the generated tests and sweeps at nightly counts on 1231053, 2026-11-24, no commit
 The generated tests at nightly counts found one mutant: `echo $"${u:-"$"("ls l)"}" "${u:-b' $'c\\$"""$"("cat m)"}"` ran `cat m`, which the analysis didn't predict (seed 2119218566, path 7400:8:8:2:6:4:5:2:3:3:4:4:3). Left for round 96, which covers words. The sweeps on seed 1442819205 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered.
+
+## Round 96: word expansion and secret globs against Bash 5.2 (seventh loop, differential), 2026-11-24, see commit
+The reviewer (Opus) compared the analysis's words with real Bash 5.2.21 runs case by case (`r96/diff.ts`) and under the tracer, with fake secrets in a sandbox. I re-checked GLOBIGNORE and the case attribute (`r96glob.sh`, `r96case.sh`: a non-empty GLOBIGNORE turns dotglob on, an empty one leaves it, `unset` turns it off even after `shopt -s dotglob`; a temporary value isn't cased, but what `x=ab export x` keeps is, and so is nothing a function assigns to a temporary). 14 new escapes cases and the analyze.test check fail on 223da59.
+Confirmed and fixed:
+- `a=(q -exec /bin/echo PWNED {} ';'); find . -name "x${u:-${a[@]}}"` → allow, and find ran the `-exec` (also `"x${!r}"` with `r='a[@]'`, `"x${1+$@}"`, `"${!id@}z"` reading `id_rsa`): a quoted expansion was one word unless it was `$@` or `[@]` itself. → One through `!` or holding an `@` may be several words (`words.ts`).
+- `GLOBIGNORE=x; GLOBIGNORE=; cat *` → allow, reading `.env`: only GLOBIGNORE's current value was looked at. → Setting GLOBIGNORE is a `sensitive-variable` finding, as IFS is (it's set through `read`, `printf -v`, `local` and the rest alike).
+- `shopt -s globstar; cat .a*/**/credentials` → allow: `**` was one directory, never none. → `secretGlob` matches `**` against any number of directories, hidden ones too.
+- `cat id[A-z]rsa` → allow: lowercasing made `[A-z]` `[a-z]`, without `_`. → A set with a range is read as `?`.
+- `cat id_rsa.*`, `cat .aws/credentials.bak` → allow: globs weren't tried against backup names, and `secretPaths` had no backup suffix. → Both now are.
+- `declare -u x; x=ab eval 'printf "<%s>" $x'` saw `AB` where Bash prints `ab`. → A temporary value with a case attribute, and what a function assigns to one, is only known at run time.
+- Not confirmed by the reviewer as a bypass, but fixed: with `fs`, `cat *` beside `id_rsa` (or a symlink to one) → allow. → A glob's listings are matched, with dotglob as it may be, and a match named as a secret or leading to one is a secret read.
+- Run K's mutant: `echo "${u:-'$'"$"("cat m)"}"` ran `cat m` unseen: Bash skips `'…'` as it reads a quoted `${…}`, where the parser took `$'` for an ANSI-C string that hid the rest. → The quoted `${…}` is read again with its `'` escaped, also whenever it holds `$'`. Seed 2119218566 replays clean.
+Rejected or left: none.
+Costs: any assignment to GLOBIGNORE asks; a quoted `"${!…}"` or `${…}` holding `@` (`"${x@Q}"`, `"${#a[@]}"`) may be several words, so a program that takes options from it asks; with `fs`, a glob whose listing shows a secret or a symlink to one asks. No everyday verdict moved.
+Needs a decision: none.
