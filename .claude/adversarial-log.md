@@ -1353,3 +1353,19 @@ Open decisions:
 - Round 87: tracked secret files that `git diff`, `show`, `log -p` and `grep` print.
 - Round 93: a `node_modules/.bin` above the project on a package script's PATH (recommendation: `exec:file` outside the project and the workspace root).
 - Round 93: a symlink out of the project among the files a test runner collects.
+
+## Round 97: tar, rsync, curl, wget, zip, cp and dd specs (seventh loop, differential), 2026-11-24, see commit
+The reviewer (Opus) compared the specs with GNU tar 1.35, rsync 3.2.7, curl 8.5.0, wget 1.21.4, coreutils 9.4 and UnZip 6.00 in WSL sandboxes (zip and zstd not installed). Of these, `recommended` allows only `cp`, `mv` and `tee`, so the allow bypasses are in `cp`; the rest are invocations missing an effect, which matter to other policies. I re-ran the cp and tar claims (`r97confirm.sh`). 4 new escapes cases and the analyze.test check fail on 1231053.
+Confirmed and fixed:
+- With `fs`, `git checkout evil` then `cp -r p/d .` → allow, and the copy wrote `~/.bashrc` through `d/a -> ~/.bashrc` already in the destination (also `-R`, `-a`, `--update=all`): only `./d` was checked at its real path. → A recursive copy walks the listing of each copy that's there; a symlink in it is a write of its own, at its real path, and a listing that isn't known, too deep or wide, or that the script may have changed is a write anywhere (`copiedOnto`).
+- `cp -rL sub copy` → allow, then `cat copy/k` → allow, printing the key `sub/k` led to. → `cp -r` with `-L` reads directories whole, like `grep -r` (`recursiveRead`).
+- tar: long options by a unique prefix (`--to-com`, `--use-compress`, `--checkpoint-act`), the old-style first word's letters with their values (`tar cfI a.tar 'touch m'`, `tar xIf …`), `--rsh-command`, `--rmt-command`, a `host:` archive (`network`, `exec:arbitrary`), `--index-file`, `-g`, `-X`, and `-r`/`-u`/`-A`/`--delete` writing the archive; an option it doesn't know is `exec:arbitrary` and a write anywhere.
+- curl: prefixes (`--dump-h`, `--cookie-j`, `--libc`), `--libcurl`, `--stderr`, `-w '%output{f}'`, the files `@f` values read (`-w @.ssh/id_rsa` printed the key), `-n`'s `~/.netrc`, `-K` and unknown options as `exec:arbitrary` and a write anywhere.
+- wget: `--use-askpass` (as `--use-a=`), `--config`, `--save-cookies`, `--rejected-log`; unknown options as `exec:arbitrary`. rsync: sources as reads, `--write-batch` (and its `.sh`), `--remove-source-files`, `--password-file`, `--temp-dir`, `--partial-dir`; unknown options as `exec:arbitrary`. zip: `--test`, `--unzip-command`, `-m`. dd: an operand only known at run time (`of="$f"`, `of=~/x`) is a write or read.
+- `TAR_OPTIONS`, `RSYNC_RSH` (ran `touch` for `rsync … host:b`), `RSYNC_CONNECT_PROG`, `WGETRC`, `CURL_HOME` and `ZIPOPT` are sensitive variables.
+Rejected or left: `--keep-directory-symlink` (cp 9.4 rejects it); zip's claims weren't run (not installed) but were fixed as read from its manual.
+Costs: a recursive `cp` onto a copy that's there with a symlink leading out, or after a command that may change it, asks; tar with an archive only known at run time is `exec:arbitrary` (tar already asks). No everyday verdict moved.
+Needs a decision: none.
+
+## Differential run K: the generated tests and sweeps at nightly counts on 1231053, 2026-11-24, no commit
+The generated tests at nightly counts found one mutant: `echo $"${u:-"$"("ls l)"}" "${u:-b' $'c\\$"""$"("cat m)"}"` ran `cat m`, which the analysis didn't predict (seed 2119218566, path 7400:8:8:2:6:4:5:2:3:3:4:4:3). Left for round 96, which covers words. The sweeps on seed 1442819205 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered.

@@ -32,7 +32,8 @@ before it's read, or while it's read (code that runs alongside: the other comman
 `<(…)` or `coproc` the rest of the script), is unknown, and
 so is the real path of anything under a path where the script may create a symlink. A write may land elsewhere
 through a symlink that's already there, so writes count at their real path too (a `..` after a symlink leads up from
-where it points, as the kernel has it), and without an absolute `cwd` any
+where it points, as the kernel has it; a recursive `cp` onto a copy that's there writes through each symlink its
+listing shows, and one whose listing isn't known may write anywhere), and without an absolute `cwd` any
 write makes later reads unknown. The writes counted are those of redirections and specs, plus the work tree (all but
 its `.git`) of a git command that rewrites it. A program that may write files no one can name (no spec, code the
 analysis doesn't follow, or a spec that writes without saying where) makes every later read and real path unknown.
@@ -190,7 +191,7 @@ execs kill the process, and so does any x32 system call.
   `--get-regexp`, `--name-only`, `remote -v`, `remote get-url`, `ls-remote --get-url`, `var -l`, a ref format's
   `remotename`) when the repository's, the user's or the system's holds one, and `config --blob`, whose config isn't
   read; without `fs`, those that print every entry (`config --list`, `--get-regexp`, `var -l`) are. A directory a
-  program reads whole (`grep -r`, `rg`, `diff -r`, `git grep --no-index`) is a secret read when its listing, past
+  program reads whole (`grep -r`, `rg`, `diff -r`, `git grep --no-index`, `cp -rL`) is a secret read when its listing, past
   `node_modules` and `.git/objects`, holds a file named as one, a symlink into one, or such a git config; rg's skips
   hidden names without `--hidden`, `-uu` or a `-g` glob that picks files. One deeper than 16 levels or
   wider than 20,000 directories may hold one. Without listings, only names count. `secrets:print` trusts that the programs a spec marks `copies` print what they read unchanged, and

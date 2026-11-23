@@ -159,6 +159,46 @@ describe('options', () => {
     expect(analyze('unshare -r true').invocations[0]!.effects).not.toContain('exec:arbitrary');
   });
 
+  test('tar, curl, wget, rsync, zip and dd name what they run, write and read', () => {
+    const effects = (source: string) => only(source).effects;
+    const writes = (source: string) => values(only(source).writes);
+    const reads = (source: string) => values(only(source).reads);
+    expect(effects("tar xf a.tar --to-com='touch m'")).toContain('exec:arbitrary');
+    expect(effects("tar cfI d.tar 'touch m' a.tar")).toContain('exec:arbitrary');
+    expect(effects("tar xIf 'touch m' a.tar")).toContain('exec:arbitrary');
+    expect(effects('tar -cf c.tar a.tar --checkpoint=1 --checkpoint-act=exec=x')).toContain('exec:arbitrary');
+    expect(effects('tar -cf localhost:e.tar a.tar')).toEqual(expect.arrayContaining(['network', 'exec:arbitrary']));
+    expect(effects('tar -cf a.tar --totals src')).toContain('exec:arbitrary');
+    expect(writes('tar -cf a.tar --index-file=g/x src')).toContain('g/x');
+    expect(writes('tar -g g/snap -cf a.tar src')).toContain('g/snap');
+    expect(writes('tar --delete -f a2.tar x')).toContain('a2.tar');
+    expect(writes('tar rf a2.tar x')).toContain('a2.tar');
+    expect(reads('tar -X ex -cf a.tar src')).toContain('ex');
+    expect(reads('tar -tf a.tar')).toEqual(['a.tar']);
+    expect(effects('tar -tf a.tar')).not.toContain('exec:arbitrary');
+    expect(writes('curl --dump-h h/dh file:///x')).toContain('h/dh');
+    expect(writes('curl --libcurl lc --stderr se file:///x')).toEqual(['lc', 'se']);
+    expect(writes("curl -w '%output{h/w1}x' file:///x")).toEqual(['h/w1']);
+    expect(only('curl -s -o /dev/null -w @.ssh/id_rsa file:///x').effects).toContain('secrets:read');
+    expect(reads('curl -H @hdr -d @body --data-urlencode n@enc -F f=@up file:///x').sort()).toEqual(['body', 'enc', 'hdr', 'up']);
+    expect(reads('curl -n file:///x')).toEqual(['~/.netrc']);
+    expect(effects('curl -K c.rc file:///x')).toContain('exec:arbitrary');
+    expect(effects('curl -sL file:///x')).toEqual(['network']);
+    expect(effects('wget --use-a=/usr/bin/touch http://h/')).toContain('exec:arbitrary');
+    expect(effects('wget --config=w.rc http://h/')).toContain('exec:arbitrary');
+    expect(writes('wget --save-cookies ck --rejected-log rl http://h/')).toEqual(expect.arrayContaining(['ck', 'rl']));
+    expect(writes('rsync --write-batch=b a/ c/')).toEqual(expect.arrayContaining(['b', 'b.sh']));
+    expect(reads('rsync -a a/ c/')).toEqual(['a/']);
+    expect(effects('rsync --remove-source-files a/ c/')).toContain('fs:delete');
+    expect(effects('rsync --frobnicate a/ c/')).toContain('exec:arbitrary');
+    expect(effects('zip --test --unzip-command=x a.zip f')).toContain('exec:arbitrary');
+    expect(effects('zip -m a.zip f')).toContain('fs:delete');
+    expect(writes('dd if=a of="$f"')).toEqual(['<variable>']);
+    expect(writes('dd if=a of=~/.bashrc').length).toBe(1);
+    for (const name of ['TAR_OPTIONS', 'RSYNC_RSH', 'WGETRC', 'CURL_HOME', 'ZIPOPT'])
+      expect(analyze(`${name}=x true`).findings.map((finding) => finding.kind)).toContain('sensitive-variable');
+  });
+
   test('flock -c and script -c run their code with SHELL as the environment passes it, else /bin/sh', () => {
     const kinds = (source: string, env?: Record<string, string>) => analyze(source, { env }).findings.map((finding) => finding.kind);
     expect(kinds('flock lk -c "printf f7"', { SHELL: '/usr/bin/fish' })).toContain('dynamic-script');

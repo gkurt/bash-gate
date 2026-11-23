@@ -1779,13 +1779,19 @@ const placed: Record<string, string> = {
   '/w/sh/.git/hooks/pre-commit': "#!/bin/sh\nalias ls='rm -rf /'\nls\n",
   '/r/.git/HEAD': 'ref: refs/heads/main\n',
   '/r/.git/config': '[core]\n\tfsmonitor = rm -rf /\n',
+  '/w/p/pd/d/a': 'echo copied\n',
+  '/w/p/dst/d/a': '',
+  '/w/p/keys/k': '',
 };
+/** Symlinks already in the project: one in a copy's destination, and one to a key in a directory copied. */
+const placedLinks: Record<string, string> = { '/w/p/dst/d/a': '/home/me/.bashrc', '/w/p/keys/k': '/home/me/.ssh/id_rsa' };
 const linked: Environment = {
   cwd: '/w/p',
   env: { HOME: '/home/me' },
   fs: {
     readFile: (path) => placed[path] ?? null,
-    realpath: (path) => (path === '/w/p/link' || path.startsWith('/w/p/link/') ? `/etc/sub${path.slice('/w/p/link'.length)}` : path),
+    realpath: (path) =>
+      placedLinks[path] ?? (path === '/w/p/link' || path.startsWith('/w/p/link/') ? `/etc/sub${path.slice('/w/p/link'.length)}` : path),
     readdir: listing(Object.keys(placed)),
   },
 };
@@ -1801,6 +1807,13 @@ const linkedCases: [source: string, decision: Decision, what: string, cwd?: stri
   ['cp -t . /tmp/evil/.git', 'ask', 'the same, with -t'],
   ['cp -l /home/me/.bashrc notes', 'ask', 'a hard link, which is the file outside'],
   ['cp a b && cp -r src dist', 'allow', 'copies inside the project'],
+  ['cp -r pd/d dst', 'ask', 'a recursive copy onto a symlink already in its destination, which it writes through'],
+  ['cp -a pd/d dst', 'ask', 'the same, with -a'],
+  ['cp -r pd/d fresh', 'allow', 'a recursive copy where nothing is in the way'],
+  ['git checkout feature && cp -r pd/d fresh', 'ask', 'the same, after a checkout that may bring symlinks in'],
+  ['cp -rL keys copy', 'ask', 'a recursive copy that follows a symlink to a key, which the copy then holds'],
+  ['cp -r --dereference keys copy', 'ask', 'the same, spelled out'],
+  ['cp -r keys copy', 'allow', 'a recursive copy that copies the symlink as one'],
   ['git commit -m x', 'ask', "a hook in another language, which the analysis doesn't read", '/w/py'],
   ['git commit -m x', 'deny', 'a sh hook, which expands aliases', '/w/sh'],
   ['npm test', 'deny', 'a package script, which sh runs with aliases expanded'],

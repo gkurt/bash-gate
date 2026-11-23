@@ -4361,6 +4361,9 @@ const findTakesOne = new Set(
   ),
 );
 
+/** curl's short options whose values `curl.finish` reads, by their long names. */
+const curlShort: Record<string, string> = { '--data': '-d', '--header': '-H', '--write-out': '-w', '--form': '-F', '--cookie': '-b' };
+
 const find: CommandSpec = {
   effects: ['fs:read'],
   options: opts(
@@ -6126,7 +6129,9 @@ const programs: Record<string, CommandSpec> = {
       '-e',
     ),
   },
+  // GNU tar 1.35, whose argp takes a long option by a unique prefix.
   tar: {
+    abbreviations: true,
     effects: ['fs:read'],
     options: opts(
       '-f= --file=',
@@ -6134,27 +6139,59 @@ const programs: Record<string, CommandSpec> = {
       o('-I= --use-compress-program=', { effects: ['exec:arbitrary'] }),
       o('--to-command=', { effects: ['exec:arbitrary'] }),
       o('--checkpoint-action=', { effects: ['exec:arbitrary'] }),
-      o('-F= --info-script=', { effects: ['exec:arbitrary'] }),
-      o('--new-volume-script=', { effects: ['exec:arbitrary'] }),
-      o('--transform=', { effects: ['exec:arbitrary'] }),
-      o('--exclude-from=', { role: 'read' }),
+      o('-F= --info-script= --new-volume-script=', { effects: ['exec:arbitrary'] }),
+      o('--rsh-command= --rmt-command=', { effects: ['exec:arbitrary'] }),
+      o('--transform= --xform=', { effects: ['exec:arbitrary'] }),
+      o('-X= --exclude-from=', { role: 'read' }),
       o('-T= --files-from=', { role: 'read' }),
-      ...'-x --extract --get -c --create -t --list -v --verbose -z --gzip -j --bzip2 -J --xz -p --preserve-permissions -P --absolute-names -k --keep-old-files -O --to-stdout'
+      o('-g= --listed-incremental=', { role: 'write', effects: ['fs:write'] }),
+      o('--index-file=', { role: 'write', effects: ['fs:write'] }),
+      ...'-x --extract --get -c --create -t --list -r --append -u --update -A --catenate --concatenate --delete -d --diff --compare -v --verbose -z --gzip -j --bzip2 -J --xz -p --preserve-permissions -P --absolute-names -k --keep-old-files -O --to-stdout'
         .split(' ')
         .map((name) => o(name)),
     ),
     finish(parsed) {
-      const oldMode = parsed.positionals[0]?.kind === 'static' ? parsed.positionals[0].value : '';
-      const mode = `${oldMode}${Object.keys(parsed.options).join(' ')}`;
-      const extracting = /(?:\bx\b|^[a-zA-Z]*x[a-zA-Z]*$)|--extract|--get/.test(mode);
-      const creating = /(?:\bc\b|^[a-zA-Z]*c[a-zA-Z]*$)|--create/.test(mode);
-      const archive = parsed.options['--file']?.[0] ?? (oldMode ? parsed.positionals[1] : undefined);
-      if (archive !== undefined && archive !== true) {
-        if (creating) {
+      // An option this doesn't know may run a program or write a file (tar has hundreds).
+      if (parsed.unknownOptions.length > 0) {
+        parsed.effects.add('exec:arbitrary');
+        parsed.effects.add('fs:write');
+        parsed.writes.push(dynamicArg('…', 'placeholder', false, ''));
+      }
+      // The old style's first word bundles letters, each taking the next words in order as its values (`tar cfI a.tar
+      // 'gzip -9'`): read as the options they are.
+      const first = parsed.positionals[0];
+      const oldMode = first?.kind === 'static' && /^[a-zA-Z]+$/.test(first.value) ? first.value : '';
+      let next = 1;
+      for (const letter of oldMode) {
+        if (!'bCfFgHIKLNTVX'.includes(letter)) continue;
+        const value = parsed.positionals[next++];
+        if (letter === 'f' && value) (parsed.options['--file'] ??= []).push(value);
+        if (letter === 'F' || letter === 'I') parsed.effects.add('exec:arbitrary');
+        if ((letter === 'T' || letter === 'X') && value) parsed.reads.push(value);
+        if (letter === 'g' && value) {
+          parsed.writes.push(value);
+          parsed.effects.add('fs:write');
+        }
+        if (letter === 'C') parsed.writes.push(dynamicArg('…', 'placeholder', false, ''));
+      }
+      const mode = `${oldMode} ${Object.keys(parsed.options).join(' ')}`;
+      const extracting = /(?:^[a-zA-Z]*x)|--extract|--get/.test(mode);
+      const creating = /(?:^[a-zA-Z]*c)|--create/.test(mode);
+      // Appending, updating and deleting change the archive in place.
+      const changing = /(?:^[a-zA-Z]*[ruA])|--append|--update|--catenate|--concatenate|--delete/.test(mode);
+      for (const archive of parsed.options['--file'] ?? []) {
+        if (archive === true) continue;
+        if (creating || changing) {
           parsed.writes.push(archive);
           parsed.effects.add('fs:write');
         } else {
           parsed.reads.push(archive);
+        }
+        // `host:file` is on another host, reached through `rsh` (or `--rsh-command`), unless `--force-local`.
+        const value = staticValue(archive);
+        if (value === undefined || /^[^/]*:/.test(value)) {
+          parsed.effects.add('network');
+          parsed.effects.add('exec:arbitrary');
         }
       }
       if (extracting) {
@@ -6179,6 +6216,10 @@ const programs: Record<string, CommandSpec> = {
       o('--include-from=', { role: 'read' }),
       o('--backup-dir=', { role: 'write' }),
       o('--log-file=', { role: 'write' }),
+      o('--write-batch= --only-write-batch=', { role: 'write', effects: ['fs:write'] }),
+      o('--read-batch= --password-file=', { role: 'read' }),
+      o('-T= --temp-dir= --partial-dir=', { role: 'write' }),
+      o('--remove-source-files', { effects: ['fs:delete'] }),
       '-a --archive',
       '-r --recursive',
       '-v --verbose',
@@ -6197,6 +6238,15 @@ const programs: Record<string, CommandSpec> = {
     ),
     finish(parsed) {
       parsed.writes.push({ kind: 'dynamic', text: 'rsync destination', reason: 'placeholder', split: false, prefix: '' });
+      // The sources, all but the destination.
+      parsed.reads.push(...parsed.positionals.slice(0, -1));
+      // `--write-batch=F` writes `F.sh` beside it.
+      for (const batch of parsed.options['--write-batch'] ?? []) {
+        const value = staticValue(batch === true ? undefined : batch);
+        parsed.writes.push(value === undefined ? dynamicArg('….sh', 'placeholder', false, '') : { kind: 'static', value: `${value}.sh` });
+      }
+      // An option this doesn't know may run a program (`--rsh` spelled another way) or write a file.
+      if (parsed.unknownOptions.length > 0) parsed.effects.add('exec:arbitrary');
     },
   },
   vim: {
@@ -6215,9 +6265,26 @@ const programs: Record<string, CommandSpec> = {
   },
   zip: {
     effects: ['fs:write'],
-    options: opts(o('-T', { effects: ['exec:arbitrary'] }), '-r --recurse-paths', '-q --quiet', '-v --verbose', '-j --junk-paths'),
+    options: opts(
+      o('-T --test', { effects: ['exec:arbitrary'] }),
+      // `-TT cmd` reads as two -T, and its command as the first positional: -T alone has the effect.
+      o('--unzip-command=', { effects: ['exec:arbitrary'] }),
+      o('-m --move', { effects: ['fs:delete'] }),
+      '-r --recurse-paths',
+      '-q --quiet',
+      '-v --verbose',
+      '-j --junk-paths',
+    ),
     finish(parsed) {
       if (parsed.positionals[0]) parsed.writes.push(parsed.positionals[0]);
+      parsed.reads.push(...parsed.positionals.slice(1));
+      // -m deletes what it adds.
+      if (parsed.options['--move']) parsed.writes.push(...parsed.positionals.slice(1));
+      // An option this doesn't know may name a program or a file it writes.
+      if (parsed.unknownOptions.length > 0 || parsed.maybeOptions) {
+        parsed.effects.add('exec:arbitrary');
+        parsed.writes.push(dynamicArg('…', 'placeholder', false, ''));
+      }
     },
   },
   sed: {
@@ -6515,7 +6582,21 @@ const programs: Record<string, CommandSpec> = {
           parsed.effects.add('fs:write');
         }
         if (value.startsWith('if=')) parsed.reads.push({ kind: 'static', value: value.slice(3) });
-        if (arg.kind === 'dynamic') parsed.maybeOptions = true;
+        if (arg.kind !== 'dynamic') continue;
+        parsed.maybeOptions = true;
+        // A word only known at run time may be any operand (`of="$f"`, `of=~/x`): what it names, whatever it reads.
+        const operand = /^(of|if)=/.exec(arg.prefix)?.[1];
+        if (operand !== 'if') {
+          parsed.writes.push(
+            operand === 'of' ? { ...arg, text: arg.text.slice(3), prefix: arg.prefix.slice(3) } : dynamicArg('…', 'placeholder', false, ''),
+          );
+          parsed.effects.add('fs:write');
+        }
+        if (operand !== 'of') {
+          parsed.reads.push(
+            operand === 'if' ? { ...arg, text: arg.text.slice(3), prefix: arg.prefix.slice(3) } : dynamicArg('…', 'placeholder', false, ''),
+          );
+        }
       }
     },
   },
@@ -6525,9 +6606,15 @@ const programs: Record<string, CommandSpec> = {
   kubectl,
   helm,
   terraform,
+  // curl 8, which takes a long option by a unique prefix.
   curl: {
+    abbreviations: true,
     effects: ['network'],
     options: opts(
+      o('--libcurl= --stderr=', { role: 'write', effects: ['fs:write'] }),
+      o('--netrc-file=', { role: 'read' }),
+      '-n --netrc',
+      '--netrc-optional',
       o('-o= --output=', { role: 'write', effects: ['fs:write'] }),
       o('-O --remote-name', { effects: ['fs:write'] }),
       o('--output-dir=', { role: 'write' }),
@@ -6546,6 +6633,49 @@ const programs: Record<string, CommandSpec> = {
         .split(' ')
         .map((name) => o(name)),
     ),
+    finish(parsed) {
+      // Short and long names are listed apart: either may hold the value.
+      const values = (name: string) =>
+        [name, ...(curlShort[name] ? [curlShort[name]] : [])]
+          .flatMap((key) => parsed.options[key] ?? [])
+          .filter((value): value is Arg => value !== true);
+      const anything = dynamicArg('…', 'placeholder', false, '');
+      // A value read from a file: `@file` (`-d @f`, `-H @f`, `-w @f`), `--data-urlencode name@f`, a form's `name=@f` or
+      // `name=<f`.
+      const fileValues: [string, RegExp][] = [
+        ['--data', /^@(.+)$/],
+        ['--data-binary', /^@(.+)$/],
+        ['--json', /^@(.+)$/],
+        ['--header', /^@(.+)$/],
+        ['--write-out', /^@(.+)$/],
+        ['--data-urlencode', /^[^=@]*@(.+)$/],
+        ['--form', /^[^=]*=[@<]([^;]*)/],
+      ];
+      for (const [name, pattern] of fileValues) {
+        for (const value of values(name)) {
+          const file = value.kind === 'static' ? pattern.exec(value.value)?.[1] : '…';
+          if (file === undefined || file === '-') continue;
+          parsed.reads.push(file === '…' ? anything : { kind: 'static', value: file });
+        }
+      }
+      // `-w '%output{f}'` (or `>>f`) writes what follows to a file.
+      for (const value of values('--write-out')) {
+        if (value.kind === 'static' && !value.value.includes('%output{')) continue;
+        const named = value.kind === 'static' ? [...value.value.matchAll(/%output\{(?:>>)?([^}]*)\}/g)] : [];
+        parsed.writes.push(...(named.length > 0 ? named.map((match): Arg => ({ kind: 'static', value: match[1]! })) : [anything]));
+        parsed.effects.add('fs:write');
+      }
+      // A cookie file is read unless the value is cookies themselves.
+      for (const value of values('--cookie')) if (value.kind === 'dynamic' || !value.value.includes('=')) parsed.reads.push(value);
+      if (parsed.options['--netrc'] || parsed.options['--netrc-optional']) parsed.reads.push({ kind: 'static', value: '~/.netrc' });
+      // A config file may say anything an option does; an option this doesn't know may write a file or load code.
+      if (parsed.options['--config'] || parsed.unknownOptions.length > 0) {
+        parsed.writes.push(anything);
+        parsed.reads.push(anything);
+        parsed.effects.add('fs:write');
+        parsed.effects.add('exec:arbitrary');
+      }
+    },
   },
   wget: {
     abbreviations: true,
@@ -6558,6 +6688,10 @@ const programs: Record<string, CommandSpec> = {
       o('-i= --input-file=', { role: 'read' }),
       o('--post-file=', { role: 'read' }),
       o('-e= --execute=', { effects: ['exec:arbitrary'] }),
+      o('--use-askpass=?', { effects: ['exec:arbitrary'] }),
+      o('--config=', { role: 'read', effects: ['exec:arbitrary'] }),
+      o('--save-cookies= --rejected-log= --warc-file=', { role: 'write' }),
+      o('--load-cookies=', { role: 'read' }),
       '-q --quiet',
       '-c --continue',
       '-r --recursive',
@@ -6566,6 +6700,13 @@ const programs: Record<string, CommandSpec> = {
       '-t= --tries=',
       '-T= --timeout=',
     ),
+    finish(parsed) {
+      // An option this doesn't know may run a program (`--use-askpass` spelled another way) or write a file.
+      if (parsed.unknownOptions.length > 0) {
+        parsed.effects.add('exec:arbitrary');
+        parsed.writes.push(dynamicArg('…', 'placeholder', false, ''));
+      }
+    },
   },
   // They copy what they read to their output whole (or only encoded): a secret they read, they print.
   'cat|less|more|nl|od|strings|tac|base64': { ...reader('-n', '-c', '-l', '-w', '-b', '-s', '-v', '-A', '-E', '-T'), copies: true },
