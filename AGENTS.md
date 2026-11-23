@@ -25,7 +25,7 @@ linter, formatter and `tsc` own all mechanical style rules. Fix the code; don't 
 that printed them: a script added to `test/scripts.ts` changes what a seed generates.
 `test/sweeps/` holds wider sweeps against real Bash, run by hand on Linux (`bun test/sweeps/aliases.ts 3000 7`: count, then
 seed): random alias tables (`aliases.ts`), words (`words.ts`) and shell state with stub programs (`state.ts`). Each prints
-its mismatches and exits 1 on any. Run them after changing what they cover. CI (`.github/workflows/ci.yml`)
+its mismatches and exits 1 on any (`aliases.ts` counts a command it predicted that didn't run apart; `EXTRA=1` prints them). Run them after changing what they cover. CI (`.github/workflows/ci.yml`)
 runs everything on Linux, then builds and loads `dist/` in Node. Every night, `.github/workflows/fuzz.yml` runs the
 generated tests at many times CI's counts and the three sweeps, on fresh seeds; a failure's log has the seed.
 

@@ -1100,3 +1100,12 @@ Confirmed and fixed (each printed a fake credentials file in Bash, under allow):
 Left: an alias whose text holds a here-document and then commands asks without listing them (ask, not deny); `bash +O expand_aliases -O expand_aliases -c` expands aliases where the analysis doesn't (ask, not deny).
 Costs: `cat $name.ts` (unquoted, name unknown) asks; so do `cat "$d/config"`, `"$d/config.json"`, `"$d/credentials"` with the directory unknown. No everyday verdict moved.
 Needs a decision: none.
+
+## Differential run G: the generated tests and sweeps at nightly counts, 2026-11-23, see commit
+The nightly counts (`MUTATION_RUNS=8000` this time) and the three sweeps at 30000/50000/10000, fresh seeds, in WSL.
+Confirmed and fixed:
+- Seed -212188354: `cat <(sort y)\⏎x` ran `cat /dev/fd/63x`; the parser ended the word at the backslash, so the analysis had two words. Only reached ask (the stray word is read as a file), but no prediction covered the exec. → A word the parser ended at a line continuation followed by more word is a `parse-error` finding. Other words joined across a line (`$z\⏎x`, quotes, `${x}`, `$(…)`, arithmetic) were checked in Bash and already right.
+- Alias sweep seed 2902929344: `"echo" d | c` with `c` a newline then ` time !` ran the program `time`; `readAlias` reset its after-a-pipe state at the alias text's newline, though a pipe still waiting for its command keeps `time` from being the reserved word past the line (checked: `echo d |⏎time -o out3 echo C` writes `out3`). With `-o FILE` the program writes a file the analysis didn't have (ask either way: the reserved word left `-o` as the command). → The newline keeps it while the command hasn't started; a prefix assignment means it has.
+- The alias sweep failed on predictions past a `||` the analysis can't decide (1 to 3 per 30000 cases, every seed tried), which would fail the nightly job most nights. → `aliases.ts` fails only on a command that ran unpredicted, and counts the others apart (`EXTRA=1` prints them). On the old analysis it still reports the `time` case.
+3 new escapes cases; one fails on 56d21df (the other two asked already: the stray word, and `-o` as a command). The nightly counts pass after, as do the sweeps on fresh seeds, five alias seeds at 30000, and the trace test as root (246).
+Costs: a word followed by `\`, a newline and more word, which the parser cut, asks. No everyday verdict moved.

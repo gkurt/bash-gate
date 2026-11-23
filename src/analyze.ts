@@ -1524,6 +1524,11 @@ class Walker {
         const where = this.span(ctx, node.pos, node.end);
         this.finding(ctx, 'parse-error', 'A `$` before a line continuation, which Bash joins to what follows', where);
       }
+      if (node.type === 'Word' && ctx.source.startsWith('\\\n', node.end) && /[^\s;&|()<>]/.test(ctx.source[node.end + 2] ?? ' ')) {
+        // `cat <(sort y)\`, a newline and `x`: one word to Bash (`/dev/fd/63x`). The parser ended it at the backslash.
+        const where = this.span(ctx, node.pos, node.end + 3);
+        this.finding(ctx, 'parse-error', 'A word the parser ended at a line continuation, which Bash joins to what follows', where);
+      }
       if (unterminated(node)) this.finding(ctx, 'parse-error', "An expansion that's never closed", this.span(ctx, node.pos, node.end));
       if (ctx.quoted && node.type === 'ParameterExpansion' && node.text.includes("$'")) {
         // `"$(echo ${y:-$'\x24(ls)'})"`: the `$'…'` is decoded, then what it holds is expanded, as in double quotes.
@@ -2226,7 +2231,7 @@ class Walker {
     let target: boolean | undefined;
     // Where a reserved word is one: not after an assignment or a redirection, and `time` not after a pipe.
     let reservable = command.prefix.length === 0;
-    let piped = /(^|[^|])\|&?\s*$/.test(ctx.source.slice(0, command.pos));
+    let piped = reservable && /(^|[^|])\|&?\s*$/.test(ctx.source.slice(0, command.pos));
     let timed = false;
     let heredoc = false;
     const failed = (why: string) => {
@@ -2353,10 +2358,11 @@ class Walker {
         text += c;
         top.index++;
         next = false;
+        // A pipe still waiting for its command keeps `time` from being a reserved word past the line's end.
+        piped &&= start;
         start = true;
         assigned = false;
         reservable = true;
-        piped = false;
         continue;
       }
       if (c === '#') {

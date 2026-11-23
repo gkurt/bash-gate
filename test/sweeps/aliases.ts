@@ -1,6 +1,7 @@
 // Differential sweep of alias expansion against real Bash, with operators, reserved words, quoted words, newlines,
 // redefinitions, function bodies and command substitutions: bun test/sweeps/aliases.ts [count] [seed] [verbose]
 // What ran is read from Bash's xtrace; everything run is echo, true, a function, or a command that doesn't exist.
+// A mismatch is a command that ran and wasn't predicted; `EXTRA=1` prints the cases that predicted more than ran.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { analyze } from '#src/index.ts';
@@ -53,6 +54,7 @@ const commandLine = () => {
 };
 mkdirSync('/tmp/bgp/aliasweep', { recursive: true });
 let mismatches = 0;
+let extra = 0;
 let skipped = 0;
 let syntax = 0;
 const why = new Map<string, number>();
@@ -116,25 +118,30 @@ for (let i = 0; i < count; i++) {
         ? exact(p.slice(1), r) || (r.length > 0 && exact(p, r.slice(1)))
         : r[0] === p[0] && exact(p.slice(1), r.slice(1));
   const fits = (p: string[], r: string[]) => exact(p, r) || (timed.has(r) && r.some((_, k) => k > 0 && exact(p, r.slice(k))));
-  const left = [...real];
-  const same =
-    predicted.length === real.length &&
-    predicted.every((p) => {
-      const k = left.findIndex((r) => fits(p, r));
-      if (k === -1) return false;
-      left.splice(k, 1);
-      return true;
-    });
-  if (!same) {
+  // Every command that ran was predicted. One predicted that didn't run (past a `||` the analysis can't decide) is
+  // counted apart: it isn't missed.
+  const left = [...predicted];
+  const covered = real.every((r) => {
+    const k = left.findIndex((p) => fits(p, r));
+    if (k === -1) return false;
+    left.splice(k, 1);
+    return true;
+  });
+  const report = (title: string) =>
+    console.log(
+      `--- ${title}\n${source}\npredicted ${JSON.stringify(predicted.map((p) => p.join(' ')))}\nreal      ${JSON.stringify(real.map((r) => r.join(' ')))}`,
+    );
+  if (!covered) {
     mismatches++;
-    if (mismatches <= verbose) {
-      console.log(
-        `--- mismatch\n${source}\npredicted ${JSON.stringify(predicted.map((p) => p.join(' ')))}\nreal      ${JSON.stringify(real.map((r) => r.join(' ')))}`,
-      );
-    }
+    if (mismatches <= verbose) report('mismatch');
+  } else if (left.length > 0) {
+    extra++;
+    if (process.env.EXTRA && extra <= verbose) report('more predicted');
   }
 }
 if (process.env.WHY) console.log([...why].sort((a, b) => b[1] - a[1]).slice(0, 15));
 const kinds = [...byKind].map(([kind, n]) => `${kind} ${n}`).join(', ');
-console.log(`${count} cases, ${syntax} with a syntax error in Bash, ${skipped} skipped for findings (${kinds}), ${mismatches} mismatches`);
+console.log(
+  `${count} cases, ${syntax} with a syntax error in Bash, ${skipped} skipped for findings (${kinds}), ${mismatches} mismatches, ${extra} with more predicted than ran`,
+);
 if (mismatches > 0) process.exitCode = 1;

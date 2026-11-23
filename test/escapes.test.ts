@@ -275,6 +275,13 @@ const cases: [source: string, decision: Decision, what: string][] = [
     'deny',
     'code run later, walked again where only a read-only variable differs',
   ],
+  ['cat <(sort y)\\\n.env', 'ask', 'a process substitution joined to the next line, one word to Bash'],
+  ['echo <(sort y)\\\nx', 'ask', 'the same, read as a word the parser cut'],
+  [
+    "shopt -s expand_aliases\nalias c=$'\\n time -o .git/hooks/pre-commit true'\necho d | c",
+    'ask',
+    'an alias starting a line after a pipe: `time` is a program there, which writes its output file',
+  ],
   // What's known of the end of a name only known at run time.
   ['cat "${NETRC:-${HOME}/.netrc}"', 'ask', 'a default with an expansion in it, whose end is past the inner brace'],
   ['cat "${XDG_CONFIG_HOME:-${HOME}/.config}/gh/hosts.yml"', 'ask', 'the same, with the rest after it'],
