@@ -4356,7 +4356,7 @@ function tfDropped(args: Arg[], valued: string[], flags: string[]): Arg[] {
 /** `find`: starting points, then an expression whose actions run commands, delete and write files. */
 const findActions = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 const findTakesOne = new Set(
-  '-name -iname -path -ipath -wholename -iwholename -regex -iregex -regextype -type -xtype -newer -anewer -cnewer -size -mtime -mmin -atime -amin -ctime -cmin -user -group -uid -gid -perm -maxdepth -mindepth -inum -links -samefile -used -lname -ilname -printf -fstype -context -newerXY'.split(
+  '-name -iname -path -ipath -wholename -iwholename -regex -iregex -regextype -type -xtype -newer -anewer -cnewer -size -mtime -mmin -atime -amin -ctime -cmin -user -group -uid -gid -perm -maxdepth -mindepth -inum -links -samefile -used -lname -ilname -printf -fstype -context'.split(
     ' ',
   ),
 );
@@ -4413,7 +4413,11 @@ const find: CommandSpec = {
         let end = i + 1;
         while (
           end < args.length &&
-          !(staticValue(args[end]) === ';' || (staticValue(args[end]) === '+' && staticValue(args[end - 1]) === '{}'))
+          !(
+            staticValue(args[end]) === ';' ||
+            // Only -exec and -execdir end at `{} +`: -ok and -okdir run on to `;`.
+            (!value.startsWith('-ok') && staticValue(args[end]) === '+' && staticValue(args[end - 1]) === '{}')
+          )
         )
           end++;
         // Ended by `{} +`, the last `{}` stands for as many paths as fit.
@@ -4436,7 +4440,18 @@ const find: CommandSpec = {
         // -execdir runs it in the directory of each file found.
         if (value.endsWith('dir')) parsed.cwd = { kind: 'dynamic', text: '{}', reason: 'placeholder', split: false, prefix: '' };
         add(value);
-        i = end;
+        // A word only known at run time may be the `;` that ends it, or the `{}` before a `+`: then the command is the
+        // words before it (or those and it, as the paths), and what follows is the expression again (`-exec true
+        // "$(printf ';')" -delete`).
+        const hidden = args.findIndex((word, j) => j > i + 1 && j < end && word.kind === 'dynamic');
+        if (hidden !== -1) {
+          const before = argv.slice(0, hidden - i - 1);
+          const word = args[hidden] as Extract<Arg, { kind: 'dynamic' }>;
+          parsed.nested.push({ argv: before, open: false }, { argv: [...before, { ...word, split: true }], open: false });
+          i = hidden;
+        } else {
+          i = end;
+        }
       } else if (value === '-delete') {
         add(value);
         parsed.effects.add('fs:delete');
@@ -4452,7 +4467,8 @@ const find: CommandSpec = {
         if (list) parsed.reads.push(list);
         add(value, list ?? true);
         i++;
-      } else if (findTakesOne.has(value)) {
+      } else if (findTakesOne.has(value) || /^-newer..$/.test(value)) {
+        // `-newerXY` (`-newermt DATE`, `-newerat FILE`): find takes any two letters after `-newer` as X and Y.
         add(value, args[i + 1] ?? true);
         i++;
       } else {

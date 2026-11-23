@@ -3612,6 +3612,10 @@ class Walker {
         this.finding(ctx, 'dynamic-script', `${program} runs code only known at run time: ${script.text}`, call.span);
         continue;
       }
+      if ((program === 'flock' || program === 'script') && !systemShell(state)) {
+        this.finding(ctx, 'dynamic-script', `${program} runs its code with $SHELL, which may not be sh`, call.span);
+        continue;
+      }
       const remote = parsed.effects.has('exec:remote');
       // Bash runs its own; anything else (`sh -c`, `watch`, `git rebase -x`) hands it to `sh`, which may be dash.
       const sh = !remote && program !== 'bash';
@@ -5810,6 +5814,16 @@ const computed = new Map<string, Value>([
 ]);
 /** Variables Bash starts with the integer attribute: what's assigned to one is evaluated as arithmetic. */
 const startingIntegers = ['RANDOM', 'SRANDOM', 'OPTIND', 'HISTCMD', 'BASHPID'];
+
+/**
+ * Whether `flock -c` and `script -c` run their code with a system sh: they take `$SHELL` from the environment they're
+ * given, else `/bin/sh`. Bash sets an unset SHELL as it starts, but doesn't export it.
+ */
+function systemShell(state: State): boolean {
+  if (!state.exported.has('SHELL') && !state.maybeExported.has('SHELL')) return true;
+  const value = lookupIn(state)('SHELL');
+  return value?.kind === 'static' && /^\/(?:usr\/)?bin\/(?:sh|bash|dash)$/.test(value.value);
+}
 
 function lookupIn(state: State): Lookup {
   return (name) => computed.get(name) ?? state.frozen.get(name) ?? state.vars.get(name);

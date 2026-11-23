@@ -270,7 +270,11 @@ while os.waitpid(sub, os.WNOHANG) == (0, 0):
     mkdirSync(join(work, 'x'));
     writeFileSync(join(work, 'x', 'bash'), `#!/bin/sh\ntouch ${join(work, 'ran')}\n`, { mode: 0o755 });
     const shell = join(work, 'x', 'bash');
-    const flock = await run('flock lk -c "sleep 0"', options({ env: { PATH: '/usr/bin:/bin', SHELL: shell } }));
+    // An analysis that wasn't told of SHELL, which walked the code as sh's.
+    const flock = await run(
+      'flock lk -c "sleep 0"',
+      options({ env: { PATH: '/usr/bin:/bin', SHELL: shell }, analysis: analyze('flock lk -c "sleep 0"') }),
+    );
     expect(flock.execs.filter((exec) => exec.path === shell).map(({ refused }) => refused)).toEqual([true]);
     const dash = await run(`dash -c "PATH=${join(work, 'x')}:/usr/bin; bash -c 'sleep 0'"`, options());
     expect(dash.execs.filter((exec) => exec.path.startsWith(join(work, 'x'))).map(({ refused }) => refused)).toEqual([true]);

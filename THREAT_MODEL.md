@@ -92,7 +92,8 @@ Out of scope:
   which is `exec:file` (`exec:arbitrary` when only known at run time); and so is code other programs
   hand to `sh` (`watch`, `git rebase -x`): as Bash in POSIX mode, with a finding for Bash's own syntax, which dash
   reads otherwise (`&>`, `((`, `$'…'`, `[[`, brace expansion) and for builtins dash doesn't have (`declare`, `shopt`,
-  `source`), which it skips. The repository's config also gives `git push` what it keeps of a remote (a mirror, a
+  `source`), which it skips. `flock -c` and `script -c` hand their code to `$SHELL` as the environment passes it
+  (`/bin/sh` without one): read the same way when it's a system `sh`, `bash` or `dash`, and a finding otherwise. The repository's config also gives `git push` what it keeps of a remote (a mirror, a
   `+` or `:` push refspec) and `git fetch` and `pull` what prunes or forces local branches (`fetch.prune`,
   `remote.<name>.prune` or `--prune` with a refspec into them, a `+` refspec into them, for each remote `--multiple`
   names), as if they were on the command line, and its `tag.gpgSign` makes a tag with no message open the editor. The

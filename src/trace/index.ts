@@ -255,7 +255,8 @@ function judge(analysis: Analysis, via: string[], argv: string[], at?: Where & {
   const wrapper = via.at(-1);
   const system =
     at === undefined || (!followsLinks(at.path) && isSystemPath(at.path.startsWith('/') ? at.path : posix.join(at.cwd, at.path)));
-  const code = argv[1] === '-c' ? argv[2] : undefined;
+  // procps-ng's watch 4 ends the shell's options first: `sh -c -- CODE`.
+  const code = argv[1] !== '-c' ? undefined : argv[2] === '--' && argv.length === 4 ? argv[3] : argv[2];
   // That invocation's own code, and nothing else of it: one only known at run time may be any.
   const given = (invocation: Invocation) =>
     invocation.program === wrapper &&

@@ -159,6 +159,16 @@ describe('options', () => {
     expect(analyze('unshare -r true').invocations[0]!.effects).not.toContain('exec:arbitrary');
   });
 
+  test('flock -c and script -c run their code with SHELL as the environment passes it, else /bin/sh', () => {
+    const kinds = (source: string, env?: Record<string, string>) => analyze(source, { env }).findings.map((finding) => finding.kind);
+    expect(kinds('flock lk -c "printf f7"', { SHELL: '/usr/bin/fish' })).toContain('dynamic-script');
+    expect(kinds('script -qc "printf f7" /dev/null', { SHELL: '/usr/bin/fish' })).toContain('dynamic-script');
+    expect(kinds('export SHELL; flock lk -c "printf f7"')).toContain('dynamic-script');
+    expect(kinds('flock lk -c "printf f7"')).toEqual([]);
+    expect(kinds('flock lk -c "printf f7"', { SHELL: '/bin/bash' })).toEqual([]);
+    expect(analyze('flock lk -c "printf f7"').invocations.map((invocation) => invocation.program)).toEqual(['flock', 'printf']);
+  });
+
   test("find takes - and a first , as paths, and uniq's +N is no file", () => {
     expect(values(only('find - ../victim -delete').writes)).toEqual(['-', '../victim']);
     expect(values(only('find , ../victim -delete').writes)).toEqual([',', '../victim']);

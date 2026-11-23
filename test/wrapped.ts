@@ -127,6 +127,8 @@ export const wrappedScripts: [script: string, needs: string[]][] = [
   ['env -S"env -Snice cat" a; env -S"sort -n" b', ['env', 'nice']],
   ["xargs -I{} cat {} <<< 'p q'; xargs --replace sort x{} <<< 'r'", ['xargs']],
   ['find . -name cat -execdir ls {} \\;', ['find']],
+  [`x=$(echo ';'); y=$(echo '{}'); find . -maxdepth 0 -exec cat a "$x" -exec ls "$y" + -exec sort b "$x"`, ['find']],
+  ['> ./-name; find . -maxdepth 0 ! -newermm -name -exec cat a \\;', ['find']],
   ['env --split cat a; env -iScat b; env -Scat -Sls c', ['env']],
   ['nice -- -n 1 cat a; nice -- --adj 1 ls b', ['nice']],
   [`env -i PATH="$PATH" timeout 5 xargs cat <<< 'p q'`, ['env', 'timeout', 'xargs']],

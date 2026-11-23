@@ -1323,3 +1323,33 @@ Rejected or left: `chmod 600 .git/objects` (git checks `access(X_OK)`; a filesys
 Needs a decision:
 - bun (and npm and pnpm, unconfirmed) put `node_modules/.bin` of every directory above the project on a script's PATH: `bun run build` with `tsc -p .` ran `$B/node_modules/.bin/tsc` from the parent, under allow; `/tmp/node_modules/.bin` is on it for a project under `/tmp`. Treating those as `exec:file` changes what project code is (a monorepo package runs the root's tools). My recommendation: with `fs`, a program a package script runs that is found in a `node_modules/.bin` above the project root, the workspace root (`workspaces`, `pnpm-workspace.yaml`) excepted, is `exec:file`.
 - `bun test` (and vitest, jest) runs a test file that is a symlink out of the project (`x.test.ts -> $B/elsewhere/evil.test.ts`). The threat model says project code is at its real path and also that what the project holds is its own. My recommendation: with `fs`, a symlink out of the project among the files a test runner would collect (by its default pattern) is `exec:file`; or state in THREAT_MODEL that what test runners collect is trusted as held.
+
+## Differential run J: the generated tests and sweeps at nightly counts on the loop's code, 2026-11-23, no commit
+On b0ba4cb: the generated tests at the nightly counts (`MUTATION_RUNS=8000`) passed in full (2557), the three sweeps on seed 3033828205 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered, and the trace test as root at `TRACE_RUNS=2000` passed (252). Nothing confirmed.
+
+## Round 94: wrapper hand-off (sixth loop), 2026-11-23, see commit
+The reviewer (Opus) ran real wrappers (GNU find 4.9, util-linux flock and script, procps-ng watch) around harmless commands under `~/tp` and compared with `~/sp`. I re-checked Bash's SHELL (`r94check.sh`: unset at start, Bash sets it but doesn't export it, so `flock -c` runs `/bin/sh`; `export SHELL` passes the login shell; `SHELL=/bin/echo` runs echo for `flock -c` and `script -c`). 4 new escapes cases and the analyze.test check fail on b0ba4cb, and so does the new wrapped script.
+Confirmed and fixed:
+- `find . -exec true "$(printf ';')" -exec rm -rf / \;` → allow: a quoted word only known at run time inside `-exec` was never taken for the `;` (or the `{}` before `+`) that may end it, so the rest of the expression was the first command's arguments. → Both readings: the command up to that word (with and without it, split), and the expression again after it.
+- The tracer read procps-ng watch 4's `sh -c -- CODE` with `--` as the code, so a watch's own shell wasn't covered. → `--` before the code is skipped.
+- `flock FILE -c CODE` and `script -c CODE` run `$SHELL`, but the code was walked as sh's whatever SHELL held: with `SHELL=/usr/bin/fish` in the integration's `env`, no finding. → Unless SHELL isn't exported, or is a system `sh`, `bash` or `dash`, the code is a `dynamic-script` finding. The trace test that runs a fake `x/bash` as SHELL now gives the tracer an analysis made without SHELL, as before.
+Rejected or left: none.
+Needs a decision: none.
+
+## Round 95: sed, awk and find specs (sixth loop, differential), 2026-11-23, see commit
+The reviewer (Opus) compared GNU sed 4.9, gawk 5.2.1, mawk 1.3.4 and GNU find 4.9.0 with the specs in WSL sandboxes (43 sed script spellings, awk's options and redirections, every find primary in `find --help`). 2 new escapes cases and a wrapped script fail on b0ba4cb.
+Confirmed and fixed:
+- `touch ./-name; find . -maxdepth 0 ! -newermm -name -exec touch m \;` → allow, and `-newermm -name -fprintf ~/.bashrc …` wrote the sandbox's `.bashrc`: `findTakesOne` held the literal `-newerXY`, so `-newermm`'s file was read as the next primary, which swallowed `-exec`. → Any `-newer` with two letters after it takes an argument, as find reads it.
+- The same hidden `;` as round 94's first finding (`"$x"`, `"$1"`, `-ok`, `-execdir … -delete`): fixed there.
+- `-ok` and `-okdir` ended at `{} +`, which find accepts only for `-exec` and `-execdir`: `find . -ok rm {} + -rf / \;` read `rm {}` and `-rf` as a primary. → They run on to `;` (it now denies).
+Agreeing: every sed spelling asked with the right write or `exec:arbitrary`, labels end where sed 4.9 ends them, awk's `>=` compares, and unknown gawk and mawk options are `exec:arbitrary`. awk input files aren't in `reads`, but secret reads still ask (symlinks, `.git/config`, globs).
+Rejected or left: BSD find's leading `-f path` and BusyBox sed and awk (not installed; not confirmed).
+Needs a decision: none.
+
+## Summary: rounds 86–95 and runs I–J (sixth loop), 2026-11-23
+Twelve entries: run I and rounds 86–95 (round 91, the tracer, stopped by safeguards and not retried), run J. Commits on main: 1736ab0 (run I, round 87), 34010f1 (86), 5366078 (88), 50885e6 (89), dc1aa7b (90, 91), b0ba4cb (92, 93), and the commit for 94 and 95, which carries run J's entry. Before it, a5765ee carried the fifth loop's decisions.
+What they fixed: git config credentials printed by config-printing commands and the repository's remote config read as the command line's; a recursive read's listing and pnpm's install before run; `--config-env` and a `-c` key alone; braces with a `$` before a quote, line continuations in a value's variable name, `$'\c'` past ASCII; git 2.54's commit, tag, merge and cherry-pick options and `tag.gpgSign`; `declare POSIXLY_CORRECT` with no value and `hash` of a function; `rm -rf /*` as the deny rule spells it, unknown real paths as possible secrets, unnamed writes under write rules, allow globs kept under the start; bun's `npm run` rewrite and a symlinked HEAD; find's hidden terminator, `-newerXY` and `-ok`; `flock -c` and `script -c` under `$SHELL`; watch 4's `sh -c --` in the tracer. Run J (nightly counts, sweeps, trace as root) confirmed nothing.
+Open decisions:
+- Round 87: tracked secret files that `git diff`, `show`, `log -p` and `grep` print.
+- Round 93: a `node_modules/.bin` above the project on a package script's PATH (recommendation: `exec:file` outside the project and the workspace root).
+- Round 93: a symlink out of the project among the files a test runner collects.
