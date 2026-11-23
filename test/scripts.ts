@@ -222,4 +222,5 @@ export const hiding = [
   "c=ls; trap '$c dbg' DEBUG\nf() { trap - DEBUG; }\nf; c=cat; :\ntrap - DEBUG; g() { trap '$c err' ERR; }\nh() { trap - ERR; }\ng; h; c=sort; false",
   "declare -a 'B=(x=<(sort s) a<(ls l)b)'; f() { local -a 'C=(>(cat))'; }; f; declare -a 'D=(a $(ls d) b'",
   `s=a; cat {$,}'s',d}e {x,$}"t" {$'u',v}`,
+  "zs=cat z=l\nx=$z\\\ns; $x a; export b=$z\\\ns; $b c; shopt -s expand_aliases; alias l=$z\\\ns\nl d; ls $'\\c\u0801x'.e",
 ];

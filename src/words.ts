@@ -79,7 +79,7 @@ export function resolveValue(word: Word, lookup: Lookup): Value {
  */
 function valueText(parts: readonly WordPart[], lookup: Lookup): string | undefined {
   let value = '';
-  for (const part of parts) {
+  for (const part of joinNames(parts)) {
     if (part.type === 'Glob' || part.type === 'ExtendedGlob') {
       const open = part.type === 'Glob' ? 1 : 2;
       if (!part.parts) {
@@ -160,6 +160,8 @@ export function dynamicArg(text: string, reason: DynamicReason, split: boolean, 
  * `parts` with a variable's name joined across a line continuation, which is gone before Bash reads the word: `$z\`, a
  * newline and `x` is `$zx`. The parser ends the name at the backslash.
  */
+function joinNames(parts: readonly WordPart[]): WordPart[];
+function joinNames(parts: readonly (WordPart | DoubleQuotedChild)[]): (WordPart | DoubleQuotedChild)[];
 function joinNames(parts: readonly (WordPart | DoubleQuotedChild)[]): (WordPart | DoubleQuotedChild)[] {
   const joined = [...parts];
   for (let i = 0; i + 1 < joined.length; i++) {
@@ -501,12 +503,15 @@ function outOfRange(inner: string, i: number): number | undefined {
 /**
  * Whether `$'…'` holds a `\u` or `\U` past ASCII below 0x80000000 (above, Bash drops it). Bash writes those in the
  * locale's encoding when it can convert them, and as the escape's text when it can't, which the locale alone doesn't
- * settle: `$'é'` is `é` in one clean Bash and `é` in another.
+ * settle: `$'é'` is `é` in one clean Bash and `é` in another. Or a `\c` before a character past ASCII, which
+ * Bash reads by its first byte (`$'\cࠁx'` is empty: a NUL ends it).
  */
 function undecodable(part: AnsiCQuotedPart): boolean {
   const inner = part.text.slice(2, -1);
   for (let i = 0; i < inner.length; i++) {
     if (inner[i] !== '\\') continue;
+    // `\c` takes the control character of the next byte, the first of one past ASCII, and leaves the rest.
+    if (inner[i + 1] === 'c' && (inner.codePointAt(i + 2) ?? 0) >= 0x80) return true;
     const hex = /^u([0-9A-Fa-f]{1,4})|^U([0-9A-Fa-f]{1,8})/.exec(inner.slice(i + 1));
     const value = hex ? Number.parseInt(hex[1] ?? hex[2]!, 16) : 0;
     if (value >= 0x80 && value < 0x80000000) return true;

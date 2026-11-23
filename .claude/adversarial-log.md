@@ -1268,3 +1268,12 @@ Confirmed and fixed:
 Rejected or left: `gh pr --version view merge` reads `view` where cobra takes it as the flag's value, but gh then refuses `--version` there. Everything else held up: git's abbreviations, gh's flags for all 37 reading commands, the GNU tools' options, rm's deny spellings, find's `{}`, cargo's clap. Not checked: npm, pnpm, kubectl, helm, terraform (not installed).
 Costs: any `git --config-env` asks (it already did unless its key was harmless). No everyday verdict moved.
 Needs a decision: none.
+
+## Round 88: src/words.ts against real Bash (sixth loop, differential), 2026-11-23, see commit
+The reviewer (Opus) ran harmless scripts under `~/tp` and `~/rb` (Bash 5.2.21) where word features meet, about 200 forms, and compared with `~/sp`. 5 new escapes cases fail on 34010f1; I re-checked both claims with `echo`, `printf` and `od` (`r88check.sh`).
+Confirmed and fixed:
+- `zs=rm z=l` then `x=$z\`⏎`s; $x -rf ~` → allow as `ls -rf ~`; Bash removes the line continuation before reading the name (`x=[JOINED]`). `valueText` resolved parts one at a time, so `joinNames` never joined `$z` with `s`. The same in `declare`, `export`, `local`, `alias l=$z\`⏎`s`, a copy (`g=$e`), `[[ -v $y\`⏎`s ]]` with `ys='a[$(touch p7)]'` (code run with no invocation), `(( x ))`, `${!x}`, `PS4`, `eval "$c"`. → `valueText` joins names as `resolveParts` does.
+- `cat $'\cࠁx'.env` → allow as `cat $'\x01'x.env`; in the C locale Bash takes `\c`'s control character from the first byte of a character past ASCII (`$'a\cé'` is `61 03 a9`; with U+0801 the byte is a NUL, which ends the string), so it ran `cat .env`. → A `\c` before a character past ASCII is `undecodable`: only known at run time.
+Rejected or left: `ls ~`, `ls {~,a}` predict a static `~` where Bash passes `$HOME`; the policy reads `~` as HOME, but the tracer marks them `covered=false`, so enforce mode would refuse an allowed `ls ~` (over-strict, not a bypass). Bytes that aren't UTF-8 (`$'\377'`) are dynamic, and the tracer refuses them too. Held up: about 35 ways of setting IFS, `$'…'` escapes but this one, about 80 brace forms, the `$` that keeps a word from splitting, globs, `${…}` operators with quotes and substitutions, nested backquotes, `$[…]`, here-document delimiters, tildes after `=` and `:`.
+Costs: `$'\c'` before a character past ASCII asks where its word is read for a secret or a path. None else. No everyday verdict moved.
+Needs a decision: none. Left for a trace round: the tracer's coverage of a `~` the analysis keeps as text.
