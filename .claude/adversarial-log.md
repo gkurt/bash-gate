@@ -1394,3 +1394,18 @@ Agreeing: `lastpipe` with stdin closed, `local -`, `break` in a function, `PWD` 
 Rejected or left: none.
 Costs: a line with arithmetic that may fail (division, a variable not known to hold a number, `$((${#a[@]}-1))`), a substring with a computed length, or an indirection, leaves what the rest of the line changed only maybe changed after it. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 99: runtime and build-tool specs against the real programs (seventh loop, differential), 2026-11-24, see commit
+The reviewer (Opus) ran bun 1.4.5, cargo 1.96.1 with gcc 13.3, TypeScript 7.0.2, ESLint 10.7.0, prettier 3.9.9, vite 8.3.5, vitest 5.0.4, tsdown, oxlint and oxfmt in WSL sandboxes against their specs (node, deno, python's tools, npm, pnpm and yarn weren't installed). I re-ran the bun build claims (`r99confirm.sh`). 9 new escapes cases fail on 31e7f96.
+Confirmed and fixed:
+- `COMPILER_PATH=/tmp/e cargo build` → allow, and gcc ran `$d/e/collect2` as it linked (also `cargo test`, `env COMPILER_PATH=… cargo run`). → gcc's `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH`, `CPATH` and include paths are sensitive.
+- `tsc a.ts` with `a.ts` importing `../.config/tool/settings` → allow, and tsc wrote `~/.config/tool/settings.js`: it emits beside every source in the program. → Given files and no `--outDir` or `--outFile`, tsc may write anywhere.
+- `bun build ./a.ts --outdir=dist --entry-naming=../../.config/tool/x.js` → allow, writing `~/.config/tool/x.js`. → A naming template (`--entry-naming`, `--chunk-naming`, `--asset-naming`) with `..` or `/` first, or only known at run time, is a write anywhere.
+- `bun build --compile --asset=../.ssh/id_rsa ./a.ts --outfile=app` → allow, embedding the key in `app`. → `--asset` reads its file.
+- `eslint -o=/home/u/.bashrc a.js` → allow, writing outside the project: optionator drops the `=` of a short option's value. → Such a value may be either (`optionatorEquals`).
+- `eslint --print-config /tmp/other/a.js` and `prettier --file-info /tmp/other/a.js` → allow, each loading the configuration beside that file. → Both are `loads`.
+- `BUN_RUNTIME_TRANSPILER_CACHE_PATH=~/.config/tc bun test` → allow, writing there. → Sensitive, and so are Node's `NODE_COMPILE_CACHE`, `NODE_V8_COVERAGE` and `NODE_REDIRECT_WARNINGS` (not run: node isn't installed).
+Rejected or left: `GCC_EXEC_PREFIX` ran nothing in the reviewer's run (made sensitive anyway); `bun build --compile --target=bun-<other>` downloads bun (not run, no network); `bun test --changed` runs git, which reads a `.git/config` already there (not the command's doing).
+Costs: `tsc FILE…` without an output directory asks. No everyday verdict moved.
+Needs a decision:
+- `tsc -p .` (and `tsc` with a tsconfig that sets no `outDir`) emits beside sources the project imports from outside it, the same as `tsc a.ts`. Making it ask moves `npm run build` and `bun run build` in everyday.test.ts (`tsc -p .`, allow → ask). My recommendation: with `fs`, read the tsconfig `-p` names (and those it extends): when it sets `outDir`, `outFile` or `noEmit`, keep allow; otherwise tsc may write anywhere. Without `fs`, keep it as project code's own.

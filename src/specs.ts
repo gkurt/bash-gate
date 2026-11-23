@@ -153,6 +153,25 @@ function unknownIsConfig(parsed: Parsed): void {
   if (parsed.unknownOptions.length > 0 || parsed.maybeOptions) parsed.effects.add('exec:arbitrary');
 }
 
+/**
+ * optionator (ESLint) reads `-o=x` as `-o x`, where getopt keeps the `=`: a value starting with one may be either. `writes`
+ * names the options whose values are written.
+ */
+function optionatorEquals(parsed: Parsed, writes: string[]): void {
+  for (const [name, values] of Object.entries(parsed.options)) {
+    const bares = values.flatMap((value): Arg[] => {
+      if (value === true || !(value.kind === 'static' ? value.value : value.prefix).startsWith('=')) return [];
+      return [
+        value.kind === 'static'
+          ? { kind: 'static', value: value.value.slice(1) }
+          : { ...value, text: value.text.slice(1), prefix: value.prefix.slice(1) },
+      ];
+    });
+    values.push(...bares);
+    if (writes.includes(name)) parsed.writes.push(...bares);
+  }
+}
+
 /** `npm pkg set`, `npm version`: the package.json where it runs, whose scripts later commands run. */
 function writesManifest(parsed: Parsed): void {
   parsed.effects.add('fs:write');
@@ -5527,7 +5546,7 @@ const programs: Record<string, CommandSpec> = {
             '--compile-autoload-package-json',
             '--no-compile-autoload-package-json',
             o('--compile-executable-path=', { role: 'read' }),
-            '--asset=',
+            o('--asset=', { role: 'read' }),
             '--bytecode',
             '--bytecode-depth=',
             '--no-optimize-bytecode',
@@ -5576,6 +5595,12 @@ const programs: Record<string, CommandSpec> = {
         // It runs the macros its entry points import.
         finish(parsed) {
           loadsFrom(parsed, parsed.positionals);
+          // A file's name template is under the output directory, unless it leads out of it (`../x.js`, `/x.js`).
+          const names = ['--entry-naming', '--chunk-naming', '--asset-naming'].flatMap((name) => parsed.options[name] ?? []);
+          if (names.some((value) => value !== true && (value.kind === 'dynamic' || /(^|\/)\.\.(\/|$)|^\//.test(value.value)))) {
+            parsed.writes.push(dynamicArg('…', 'placeholder', false, ''));
+            parsed.effects.add('fs:write');
+          }
         },
       },
       'x|bunx': { posix: true, effects: ['network', 'exec:arbitrary'] },
@@ -5758,6 +5783,9 @@ const programs: Record<string, CommandSpec> = {
       parsed.effects.add(given(parsed, '--clean') ? 'fs:delete' : 'fs:write');
       // It emits beside the sources it's given, and into the project -p names.
       parsed.writes.push(...parsed.positionals, ...parsed.reads);
+      // Given files and no output directory, it emits beside every source they import too, wherever that is.
+      if (parsed.positionals.length > 0 && !['--outDir', '--outFile'].some((name) => given(parsed, name)))
+        parsed.writes.push(dynamicArg('…', 'placeholder', false, ''));
       const into = ['--outDir', '--declarationDir'].flatMap((name) => parsed.options[name] ?? []).filter((value) => value !== true);
       // tsc reads option names in any case: `--OUTFILE` may take the next word, or any, as the file it writes.
       const outputs = /^--(outdir|outfile|declarationdir|tsbuildinfofile|generatetrace|generatecpuprofile|pprofdir)$/i;
@@ -5936,11 +5964,12 @@ const programs: Record<string, CommandSpec> = {
       '-v --version',
     ),
     finish(parsed) {
+      optionatorEquals(parsed, ['--output-file', '--cache-file', '--cache-location']);
       loadsModules(parsed, ['--config', '--rulesdir', '--resolve-plugins-relative-to'], true);
       loadsModules(parsed, ['--plugin', '--parser', '--format']);
       unknownIsConfig(parsed);
-      // ESLint 10 finds the configuration beside each file it lints.
-      loadsFrom(parsed, [...parsed.positionals, ...(parsed.options['--stdin-filename'] ?? [])]);
+      // ESLint 10 finds the configuration beside each file it lints, or whose configuration it prints.
+      loadsFrom(parsed, [...parsed.positionals, ...['--stdin-filename', '--print-config'].flatMap((name) => parsed.options[name] ?? [])]);
       rewrites(parsed, given(parsed, '--fix'));
     },
   },
@@ -5998,7 +6027,8 @@ const programs: Record<string, CommandSpec> = {
       loadsModules(parsed, ['--config'], true);
       loadsModules(parsed, ['--plugin']);
       unknownIsConfig(parsed);
-      loadsFrom(parsed, [...parsed.positionals, ...(parsed.options['--stdin-filepath'] ?? [])]);
+      // It finds the configuration beside each file it formats, or whose information it prints.
+      loadsFrom(parsed, [...parsed.positionals, ...['--stdin-filepath', '--file-info'].flatMap((name) => parsed.options[name] ?? [])]);
       rewrites(parsed, given(parsed, '--write'));
     },
   },
