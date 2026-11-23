@@ -282,6 +282,13 @@ const cases: [source: string, decision: Decision, what: string][] = [
     'ask',
     'an alias starting a line after a pipe: `time` is a program there, which writes its output file',
   ],
+  ['X=rm; X=ls declare -gx X; $X -rf /', 'deny', 'declare -g with no value keeps no temporary value'],
+  ['f() { X=ls declare -x X; }; X=rm; f; $X -rf /', 'deny', 'declare -x in a function makes a local, keeping nothing'],
+  ['f() { X=ls local -x X; }; X=rm; f; $X -rf /', 'deny', 'the same with local'],
+  ["declare -a 'B=($(rm -rf /))'", 'deny', 'a list given to an array as a quoted word, whose words Bash expands'],
+  ["declare -A A='([k]=$(rm -rf /))'", 'deny', 'the same for an associative array'],
+  ["c=0; a=ls; declare 'a[c[0]]=rm'; $a -rf /", 'ask', 'a subscript with brackets inside, an element assigned'],
+  ["shopt -s expand_aliases; c=0\nalias ls='rm -rf /'\nalias x='a[c[0]]=1 ls'\nx", 'deny', 'the same in alias text, before a command'],
   // Secrets read where the analysis lost the working directory, or by a path it didn't count.
   ['cd ~/.aws; cat credentials', 'ask', 'a relative name where the cd may have failed: the directory may be any'],
   ['cd ~/.aws; cat *', 'ask', 'a glob there, which matches credentials'],

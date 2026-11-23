@@ -1183,3 +1183,15 @@ What held up: every documented flag of the allowed read commands, aliases (`pr l
 Rejected or left (no decision changes): `--version` below the root (gh refuses it); `-w=false` asks though gh opens nothing; `-R` missing from five network commands (unknown, asks); `gh repo clone o/r DIR -- flags` swaps the directory and repository in the nested git (its spec asks either way); top-level `co` and help topics read as unknown (ask). Not checked: hidden flags (unknown, fail closed), anything past the first API call, `run view --log`'s cache file, `GH_FORCE_TTY` and `GH_TELEMETRY` (gh 2.96 sends telemetry by default).
 Costs: none beyond the case. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 85: src/analyze.ts shell state (fifth loop, differential), 2026-11-23, see commit
+The reviewer (Opus) went where `test/sweeps/state.ts` doesn't reach (builtins that assign, attributes, prefix assignments around builtins, subscripts, alias text) with stub programs and `touch` markers under `~/tp`, each finding `covered=false`. 7 new escapes cases fail on 98d6fd6; I re-ran the Bash side with `echo` (`g85.txt`).
+Confirmed and fixed:
+- `X=rm; X=ls declare -gx X; $X -rf /` → allow with `ls`; Bash keeps no temporary value for `-g` with no value (X stays `rm`). `f() { X=ls declare -x X; }; X=rm; f; $X …` (also `local -x`, `declare -gx`) → allow with `ls`; in a function `declare`/`local` make a local, which keeps nothing, and the local's saved outside value was the temporary one. `export` in a function does keep it (checked). → `exports` excludes locals and `-g`; `kept.before` holds the values from before the temporary environment, which a command's own local puts back at return.
+- `declare -a 'B=($(touch m1))'`, `declare -A A='([k]=$(…))'`, `local -a`, `export -a`, `declare -g 'G=(…)'` over an array → allow; Bash expands a quoted list given to an array, and the substitutions in it weren't walked. → A `(…)` value with an expansion is walked (`expansions`), whether or not the variable is an array; one only known at run time is a `dynamic-script` finding.
+- `c=0; a=ls; declare 'a[c[0]]=touch'; $a m1` (also `local`, `declare -g`) → allow with `ls`; the name regex stopped at the inner `]`, so the word wasn't an assignment. → The subscript closes where its brackets do (`subscriptEnd`).
+- `alias x='a[c[0]]=1 ls'` with `alias ls='rm -rf /'`, then `x` → allow; Bash's parser takes the word as an assignment (an error at run time) and looks `ls` up. → `assignmentWord` in `readAlias`, by the same bracket rule.
+- `X=ls; declare -n OPTARG=X; getopts a: o -a touch; $X m1` (asked: getopts isn't allowed) → getopts sets OPTARG and OPTIND, through a nameref. → Both are set.
+Rejected or left: `X=ls; X=RM declare -xl X` leaves `rm` (the kept value is lowered), where the analysis keeps `RM` (ask, not deny). `assignedTilde` has the same subscript pattern; no way found to use it. Locale effects (`$"…"`, Turkish case mapping) not tried.
+Costs: a `declare` of a list with an expansion in it is walked. No everyday verdict moved.
+Needs a decision: none.

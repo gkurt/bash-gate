@@ -217,5 +217,7 @@ export const hiding = [
   "cat <<EOF\n$(cat $'jo\\\nined' 'b\\\\\nc' 'd\\\\\\\ne') `ls 'r\\\ns'`\nEOF\ncat <<-EOF\n\t$(sort 't\n\tab' 'x\\\n\ty')\n\tEOF",
   "c=ls\nPS4='$(local c=cat; $c in) '\nf() { set -x; :; }\nf\ng() { PS4='$(local c=sort; $c out) '; }\nset +x; g; set -x; :",
   'cat <(sort y)\\\nx; ls a',
+  "X=cat; X=ls declare -gx X; $X a; f() { Y=ls declare -x Y; }; Y=sort; f; $Y b; declare -a 'B=($(ls c))'",
+  "c=0; a=ls; declare 'a[c[0]]=cat'; $a d; X=ls; declare -n OPTARG=X; getopts a: o -a sort; $X e",
   "c=ls; trap '$c dbg' DEBUG\nf() { trap - DEBUG; }\nf; c=cat; :\ntrap - DEBUG; g() { trap '$c err' ERR; }\nh() { trap - ERR; }\ng; h; c=sort; false",
 ];

@@ -263,9 +263,10 @@ interface Context {
    * Those of `temporary` a builtin exported or made read-only, for the command they're around (at `depth`, in
    * `calls`). Run as that command (`x=a export x`, `x=a command export x`), Bash keeps them after it, with the value
    * they have then (`true`). Run in code it reads (`eval`, `source`) Bash takes them back, and in a function it calls,
-   * Bash 5.2 keeps them and 5.3 doesn't (`false`): the value is only known at run time.
+   * Bash 5.2 keeps them and 5.3 doesn't (`false`): the value is only known at run time. `before` is what each held
+   * before the temporary environment, which a local made of one by that command puts back at return.
    */
-  kept?: { depth: number; calls: FunctionNode[]; names: Map<string, boolean> };
+  kept?: { depth: number; calls: FunctionNode[]; names: Map<string, boolean>; before: Map<string, Value | undefined> };
   /**
    * Text Bash parses only as it expands it (a here-document's body, a subscript or arithmetic expanded again): in POSIX
    * mode, its substitutions are parsed without aliases. Code parsed later (`eval`) has them again.
@@ -1979,7 +1980,7 @@ class Walker {
         ? {
             ...ctx,
             temporary: new Set([...(ctx.temporary ?? []), ...temporary.keys()]),
-            kept: { depth: ctx.depth, calls: ctx.calls, names: stays },
+            kept: { depth: ctx.depth, calls: ctx.calls, names: stays, before },
           }
         : ctx;
     // A file Bash can't open stops the command before it runs, along with what it would change (`alias x=y <nofile`).
@@ -2306,7 +2307,7 @@ class Walker {
       if (target !== undefined) {
         start = target && !assigned;
         target = undefined;
-      } else if (start && /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(raw)) {
+      } else if (start && assignmentWord(raw)) {
         assigned = true;
       } else {
         start = false;
@@ -2770,9 +2771,14 @@ class Walker {
           if (open !== undefined && close !== -1) this.subscript(text.slice(0, open + close), state, ctx, call);
           // `y!=d` is no name to Bash, which refuses it and goes on to the next. A word only known at run time names a
           // variable only once `[` or `=` ends the name: before that, it may be any.
-          const match =
+          // A subscript closes where its brackets do: `a[c[0]]=v`.
+          const head = open !== undefined && close !== -1 ? text.slice(0, open + close) : /^[A-Za-z_]\w*/.exec(text)?.[0];
+          const operator = head === undefined ? undefined : /^(\+?=|$)/.exec(text.slice(head.length))?.[1];
+          const match: (readonly (string | undefined)[] & { 0: string }) | null =
             arg.kind === 'static'
-              ? /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?(\+?=|$)/.exec(text)
+              ? head !== undefined && operator !== undefined
+                ? [head + operator, /^[A-Za-z_]\w*/.exec(head)![0], operator]
+                : null
               : /^([A-Za-z_][A-Za-z0-9_]*)(\[|\+?=)/.exec(text);
           if (!match && arg.kind === 'static') continue;
           if (!match) {
@@ -2828,8 +2834,10 @@ class Walker {
             const already = frame.unknown.has(variable);
             if (!already) {
               frame.locals.add(variable);
+              // A temporary value around this very command (`X=ls declare -x X`) isn't what the return puts back.
+              const own = ctx.kept?.calls === ctx.calls && ctx.kept.depth === ctx.depth && ctx.kept.before.has(variable);
               frame.outer.set(variable, {
-                value: state.vars.get(variable),
+                value: own ? ctx.kept!.before.get(variable) : state.vars.get(variable),
                 exported: state.exported.has(variable),
                 integers: state.integers.has(variable),
                 maybeIntegers: state.maybeIntegers.has(variable),
@@ -2857,7 +2865,10 @@ class Walker {
             state.exported.add(variable);
             state.maybeExported.delete(variable);
           }
-          const exports = (name === 'export' && !flags.includes('n')) || name === 'readonly' || /[xr]/.test(flags);
+          // A temporary value an export or read-only attribute keeps, but not `-g` with no value, nor a local the call
+          // makes of it (`f() { X=ls declare -x X; }`).
+          const exports =
+            !locals && ((name === 'export' && !flags.includes('n')) || name === 'readonly' || (/[xr]/.test(flags) && !flags.includes('g')));
           // `declare -g` with a value sets the global under the temporary one, which is what's left after it.
           const global = flags.includes('g') && Boolean(match[2]);
           if ((exports || global) && ctx.temporary?.has(variable))
@@ -2892,6 +2903,11 @@ class Walker {
           // An element (`x[1]=`, or one `export` refuses), an array (-a, -A, which Bash may refuse to convert), and
           // `(…)`, which is a list for an array, aren't followed.
           const assigned = text.slice(match[0].length);
+          // A list given as a quoted word is still a list to an array: `declare -a 'B=($(ls))'` runs `ls`.
+          if (match[2] && arg.kind === 'static' && assigned.startsWith('(') && /[$`<>]/.test(assigned))
+            this.expansions(assigned, state, ctx, call, `${name} ${variable}=(…)`);
+          if (match[2] && arg.kind === 'dynamic' && text.slice(match[0].length).startsWith('('))
+            this.finding(ctx, 'dynamic-script', `${name} assigns a list only known at run time, whose words Bash expands`, call.span);
           const written = call.command?.suffix.find((item): item is Word => item.type === 'Word' && item.text.startsWith(match[0]))?.text;
           const value: Value =
             match[2] === '+=' || arg.kind === 'dynamic' || match[0].includes('[') || /[aA]/.test(flags) || assigned.startsWith('(')
@@ -3094,7 +3110,12 @@ class Walker {
       for (const [letter, value] of options) if (letter === 'v' || letter === 'p') set(value ?? null);
       return;
     }
-    if (name === 'getopts') return set(named(1));
+    if (name === 'getopts') {
+      // It sets OPTARG and OPTIND too, through a nameref if either is one.
+      set(named(1));
+      set('OPTARG');
+      return this.setNamed(name, 'OPTIND', state, ctx, call, true);
+    }
     const { options, rest, dynamic, bad } = getopt(values, name === 'read' ? 'Eersa:d:i:n:N:p:t:u:' : 'd:u:n:O:tC:c:s:');
     if (bad) return;
     if (dynamic && name !== 'read')
@@ -6171,6 +6192,15 @@ function npmrcEntries(text: string): [string, string][] {
     entries.push([key, at === -1 ? 'true' : unquote(line.slice(at + 1))]);
   }
   return entries;
+}
+
+/** Whether Bash's parser reads a word as an assignment: a name, a subscript closed where its brackets do, then `=`. */
+function assignmentWord(word: string): boolean {
+  const name = /^[A-Za-z_]\w*/.exec(word)?.[0];
+  if (name === undefined) return false;
+  const close = word[name.length] === '[' ? subscriptEnd(word.slice(name.length)) : -1;
+  const rest = word.slice(word[name.length] === '[' ? (close === -1 ? word.length : name.length + close + 1) : name.length);
+  return /^\+?=/.test(rest);
 }
 
 /** The directory a glob with a known pattern matches in, when it's written out before any wildcard (`d/sub` of `d/sub/*`). */
