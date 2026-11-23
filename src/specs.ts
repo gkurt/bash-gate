@@ -6614,8 +6614,14 @@ const programs: Record<string, CommandSpec> = {
 };
 
 /** The spec for a program by name, or `undefined` when it has none. */
+/** A program's spec, or that of the program a filesystem that ignores case, or Windows, may find for its name. */
 export function specFor(program: string): CommandSpec | undefined {
-  return specs.get(program);
+  return specs.get(program) ?? specs.get(foldProgram(program));
+}
+
+/** A program's name as a filesystem that ignores case and Windows' `.exe` find it: `GIT` and `git.exe` are git. */
+export function foldProgram(program: string): string {
+  return program.toLowerCase().replace(/\.exe$/, '');
 }
 
 const specs = new Map(Object.entries(programs).flatMap(([key, spec]) => key.split('|').map((name) => [name, spec] as const)));

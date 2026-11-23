@@ -15,6 +15,11 @@ test.each<[string, string, Tri]>([
   ['git push', 'git p --force', 1],
   ['git stash drop', 'git stash frob', 0],
   ['gh pr merge', 'gh frob', 0],
+  // Where the filesystem ignores case, or on Windows, another spelling of the name runs the program.
+  ['git push', 'GIT push --force', 1],
+  ['git push', 'git.exe push', 1],
+  ['rm', 'RM.EXE -rf /', 1],
+  ['git push', 'GIT pull', 0],
 ])('%s matches `%s`: %p', (command, source, expected) => {
   const analysis = analyze(source, { cwd: '/repo' });
   const best = Math.max(0, ...analysis.invocations.map((invocation) => matchRule(deny(command), invocation, analysis)));

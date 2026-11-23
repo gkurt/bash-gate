@@ -122,7 +122,9 @@ const policy: Policy = {
   the start, so it may match a deny or ask rule's relative glob. Deny and ask rules match in any case, and `.git` by
   its Windows short name `GIT~1`, as a filesystem that ignores case takes them. They also match a path as Windows
   names the file: `\` as `/`, and a name without the dots, spaces or stream it ends in (`.git./config`,
-  `.git::$INDEX_ALLOCATION`). A path with a drive letter (`C:/…`) may be anywhere.
+  `.git::$INDEX_ALLOCATION`). A path with a drive letter (`C:/…`) may be anywhere. A command's program in another case or
+  with `.exe` (`GIT push`, `rm.exe`) may match a rule for it, as such a filesystem and Windows find that program, and is
+  read with its spec.
 - `effects`: `fs:read`, `fs:write`, `fs:delete`, `network`, `network:read`, `privilege`, `exec:arbitrary`,
   `exec:project`, `exec:file`, `exec:remote`, `exec:nested`, `shell-state`, `secrets:read`, `secrets:print`. `exec:nested` is git
   looking into repositories nested in its work tree that the analysis couldn't look for (see the filesystem below);
@@ -223,7 +225,7 @@ analysis.invocations.some((invocation) => matchRule(deny('gh pr merge'), invocat
 deleting top-level directories, and asks about deleting, network, privilege, code it can't see, writes outside the
 working directory (`..` and `../**`, `~` among them: a path counts as outside unless an absolute `cwd` shows it's inside, so a project under `~` is still the project; a `cwd` that isn't a POSIX absolute path, such as `C:/w/p`, places nothing), writes
 to the system's programs, libraries and configuration (`/usr`, `/bin`, `/lib`, `/etc`, `/boot`, `/opt`, `/var/spool`, `/run/systemd`, macOS's `/private/etc`, even from a script started at `/`), writes
-to any dotfile or dot directory in `~` (shell startup files, `~/.ssh`, `~/.config`, `~/.local`, editors' plugins, version managers' shims) and to `~/bin` and `~/go/bin` (even from a script started in `~`, in any case, by a Windows short name, and through a symlink, where HOME really is or where it was when the script started), writes inside a `.git`, writes to the agent's project settings (`.claude/`, `.mcp.json`), and writes to a file named `HEAD` (with `objects` and `refs` beside it, git takes any directory as a
+to any dotfile or dot directory in `~` (shell startup files, `~/.ssh`, `~/.config`, `~/.local`, editors' plugins, version managers' shims) and to `~/bin`, `~/go/bin`, `~/Library`, `~/AppData` and PowerShell's profiles in `~/Documents` (even from a script started in `~`, in any case, by a Windows short name, and through a symlink, where HOME really is or where it was when the script started), writes inside a `.git`, writes to the agent's project settings (`.claude/`, `.mcp.json`), and writes to a file named `HEAD` (with `objects` and `refs` beside it, git takes any directory as a
 repository). It asks about git forms that discard uncommitted work or move a ref (`reset --hard`, `branch -f`,
 `checkout -B`, `switch -C`, `switch -m`, `checkout -f`, `checkout -- <path>`, `checkout <word>` when, with files, a file or
 directory has that name and no ref does, `rebase --onto`, `merge`, `rebase` or `cherry-pick` `--abort` and `--skip`, `stash export --to-ref`, `restore` of the work tree, `fetch --stdin`), and about those that open the editor, which may read commands from the script's input (`commit` without a message, `tag -a` without one, `rebase -i`, `--edit`, `--continue`) and denies those that rewrite or delete remote

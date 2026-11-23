@@ -2,7 +2,7 @@ import { analyze, type Environment } from './analyze.ts';
 import { canonicalOption, specAt } from './argv.ts';
 import { answer, answers, snapshot, type FileSystem } from './files.ts';
 import { isSystemPath, relativePath, resolvePath, tildePath } from './paths.ts';
-import { specFor } from './specs.ts';
+import { foldProgram, specFor } from './specs.ts';
 import type { Analysis, Arg, Decision, Effect, Finding, FindingKind, Invocation, Need } from './types.ts';
 
 /**
@@ -218,7 +218,11 @@ function matchCommand(pattern: string, invocation: Invocation): Tri {
     .trim()
     .split(/\s+/)
     .map((token) => token.split('|'));
-  if (!program.includes('*') && !program.includes(invocation.program)) return 0;
+  // A name that's the pattern's in another case or with `.exe` (`GIT`, `rm.exe`) runs that program where the
+  // filesystem ignores case, or on Windows: it may match.
+  const exact = program.includes('*') || program.includes(invocation.program);
+  if (!exact && !program.includes(foldProgram(invocation.program))) return 0;
+  const matched: Tri = exact ? 2 : 1;
   for (const [k, alternatives] of subcommands.entries()) {
     const actual = invocation.subcommands[k];
     if (actual !== undefined) {
@@ -231,9 +235,9 @@ function matchCommand(pattern: string, invocation: Invocation): Tri {
     if (!unknown) return 0;
     const named = alternatives.includes('*') || alternatives.includes(unknown.value);
     // A first word git doesn't know may be an alias of any command, from a config the analysis never reads.
-    if (!named || k < subcommands.length - 1) return invocation.program === 'git' && k === 0 ? 1 : 0;
+    if (!named || k < subcommands.length - 1) return foldProgram(invocation.program) === 'git' && k === 0 ? 1 : 0;
   }
-  return 2;
+  return matched;
 }
 
 /** Any of `names` is given (`all`: every option given is one of `names`). */

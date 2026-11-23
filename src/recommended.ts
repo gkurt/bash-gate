@@ -98,10 +98,25 @@ export const recommended: Policy = {
     // The user's own configuration that runs code later, even from a script started in HOME: every dotfile and dot
     // directory there, as shells, editors, language tools and version managers keep their startup files, plugins and
     // programs on PATH in them (`~/.bashrc`, `~/.bash_completion`, `~/.vim/plugin`, `~/.local/bin`, `~/.rustup`,
-    // `~/.claude`), and the directories on PATH and the launch agents outside them.
+    // `~/.claude`), and the directories on PATH outside them. macOS and Windows keep the rest out of dot directories:
+    // `~/Library` (launch agents, editors' and agents' settings), `~/AppData` (the Startup folder) and PowerShell's
+    // profiles under `~/Documents`.
     ask({
       // The directories themselves too: `cp -r d/.ssh ~` writes into them under names only known at run time.
-      writes: ['~/.*', '~/.*/**', '~/bin', '~/bin/**', '~/go/bin', '~/go/bin/**', '~/Library/LaunchAgents', '~/Library/LaunchAgents/**'],
+      writes: [
+        '~/.*',
+        '~/.*/**',
+        '~/bin',
+        '~/bin/**',
+        '~/go/bin',
+        '~/go/bin/**',
+        '~/Library',
+        '~/Library/**',
+        '~/AppData',
+        '~/AppData/**',
+        '~/Documents/PowerShell/**',
+        '~/Documents/WindowsPowerShell/**',
+      ],
       reason: "Changes the user's shell, Git or tools' configuration, or their PATH, which runs code later",
     }),
     ask('uniq|xxd|tree', { outputs: ['**'], reason: 'Writes through an output-file argument' }),
