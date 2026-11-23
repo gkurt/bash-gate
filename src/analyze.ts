@@ -31,7 +31,6 @@ import {
   secretGlob,
   secretSuffix,
   secretVariable,
-  staticEnd,
 } from './secrets.ts';
 import { gitConfig, specFor } from './specs.ts';
 import type { Analysis, Arg, Effect, FindingKind, Invocation } from './types.ts';
@@ -42,6 +41,7 @@ import {
   expandText,
   expandsBraces,
   joinStatic,
+  knownEnd,
   resolveValue,
   resolveWord,
   resolveWords,
@@ -130,7 +130,16 @@ interface State {
 /** Code that runs later: `walk` walks it in a state, silently or not. `key` says where it was set and what it is. */
 interface Later {
   key: string;
-  walk: (state: State, silent: boolean) => void;
+  /** Walks the code in `state`, at the point `at` where it runs. */
+  walk: (state: State, at: Context) => void;
+}
+
+/**
+ * The context code set earlier runs in: where it was set, but in the function it runs in (or none), as Bash runs it:
+ * `local` in a trap or `PS4` acts on the function it fires in.
+ */
+function runningAt(set: Context, at: Context): Context {
+  return { ...set, silent: at.silent, calls: at.calls, returns: at.returns };
 }
 
 /**
@@ -1366,6 +1375,7 @@ class Walker {
   stateKey(state: State): string {
     return JSON.stringify([
       sorted(state.vars),
+      sorted(state.frozen),
       [...state.exported].sort(),
       sorted(state.functions).map(([name, fn]) => [name, fn.maybeUndefined, fn.bodies.map((body) => this.id(body)).sort((a, b) => a - b)]),
       [...state.exportedFunctions].sort(),
@@ -1827,7 +1837,7 @@ class Walker {
 
   /** A variable read in arithmetic: Bash evaluates its value as an expression, recursively. */
   arithmeticVariable(variable: string, state: State, ctx: Context, span: [number, number], seen: Set<string>): void {
-    const value = state.vars.get(variable);
+    const value = arithmeticLookup(state, variable);
     if (!value || numericValue(value)) return;
     if (value.kind === 'dynamic')
       return this.finding(ctx, 'dynamic-arithmetic', `Arithmetic value of \`${variable}\` is only known at run time`, span);
@@ -1850,7 +1860,7 @@ class Walker {
       );
     };
     const value = (name: string): boolean => {
-      const current = state.vars.get(name);
+      const current = arithmeticLookup(state, name);
       if (!current || numericValue(current)) return true;
       if (current.kind === 'dynamic' || seen.has(name)) return false;
       return !current.value.trim() || nested(current.value, new Set([...seen, name]));
@@ -2532,10 +2542,12 @@ class Walker {
         if (action.kind === 'dynamic') {
           this.finding(ctx, 'dynamic-script', 'trap runs a string only known at run time', call.span);
         } else if (action.value === '' || action.value === '-') {
-          for (const slot of slots) state.later.delete(slot);
+          // In a function, a reset of DEBUG or RETURN (without functrace) or ERR (without errtrace) is undone at return.
+          const undone = action.value === '-' && ctx.calls.length > 0;
+          for (const slot of slots) if (!undone || !/^trap:(?:DEBUG|RETURN|ERR)$/.test(slot)) state.later.delete(slot);
         } else {
           const text = action.value;
-          this.later(state, slots, 'trap', text, call, (s, silent) => this.code(text, s, { ...ctx, silent }, call, 'trap'));
+          this.later(state, slots, 'trap', text, call, (s, at) => this.code(text, s, runningAt(ctx, at), call, 'trap'));
         }
         break;
       }
@@ -4245,7 +4257,7 @@ class Walker {
       const before = clone(state);
       for (const later of new Map([...state.later.values()].flat().map((later) => [later.key, later])).values()) {
         if (this.running.has(later.key)) continue;
-        const key = `${later.key}\0${[...this.running].join('\0')}\0${this.writes}\0${this.stateKey(state)}`;
+        const key = `${later.key}\0${[...this.running].join('\0')}\0${this.writes}\0${ctx.calls.length > 0}\0${this.stateKey(state)}`;
         const ran = this.ran.get(`${key}\0loud`) ?? (ctx.silent ? this.ran.get(`${key}\0silent`) : undefined);
         if (ran) {
           join(state, ran);
@@ -4253,7 +4265,7 @@ class Walker {
         }
         const after = clone(state);
         this.running.add(later.key);
-        later.walk(after, ctx.silent);
+        later.walk(after, ctx);
         this.running.delete(later.key);
         this.ran.set(`${key}\0${ctx.silent ? 'silent' : 'loud'}`, after);
         join(state, after);
@@ -4349,10 +4361,10 @@ class Walker {
     const prompt = /^PS[0124]$/.test(variable);
     if ((prompt || variable === 'PROMPT_COMMAND') && value.kind === 'static') {
       const text = value.value;
-      const walk: Later['walk'] = (s, silent) =>
-        prompt ? this.prompt(text, s, { ...ctx, silent }, call, variable) : this.code(text, s, { ...ctx, silent }, call, variable);
+      const walk: Later['walk'] = (s, at) =>
+        prompt ? this.prompt(text, s, runningAt(ctx, at), call, variable) : this.code(text, s, runningAt(ctx, at), call, variable);
       if (shell) this.later(state, [variable], variable, text, call, walk);
-      else walk(clone(state), ctx.silent);
+      else walk(clone(state), ctx);
     } else if (prompt || variable === 'PROMPT_COMMAND') {
       this.finding(ctx, 'dynamic-script', `${variable} is set to code only known at run time`, call.span);
     } else if (sensitive.test(variable)) {
@@ -4392,7 +4404,7 @@ class Walker {
     maybePosix(state, true);
     const prompt: Later = {
       key: `PS4\0${call.span.join()}\0unknown`,
-      walk: (_, silent) => this.finding({ ...ctx, silent }, 'dynamic-script', 'PS4 may hold code only known at run time', call.span),
+      walk: (_, at) => this.finding({ ...ctx, silent: at.silent }, 'dynamic-script', 'PS4 may hold code only known at run time', call.span),
     };
     const set = state.later.get('PS4') ?? [];
     if (!set.some((later) => later.key === prompt.key)) state.later.set('PS4', [...set, prompt]);
@@ -4591,7 +4603,8 @@ class Walker {
         if (arg.reason === 'glob') return globSecret(arg, call.dots, call.cwd, call.home);
         // A name only known at run time, from a substitution, input, a variable or an argument, may be a secret's,
         // unless what's known of its end rules that out (`"$name.ts"`). A number is no file's name.
-        return arg.reason !== 'arithmetic' && secretSuffix(staticEnd(arg.text));
+        const end = knownEnd(arg.text);
+        return end !== null && secretSuffix(end);
       }
       const resolved = resolvePath(call.cwd, arg.value, call.home);
       // A directory a tilde names that isn't placed (`~-/x`) may be any, as a name only known at run time.
@@ -5215,10 +5228,10 @@ function redirections(list: readonly Redirection[], lookup: Lookup, outputsRead 
  * what was last assigned to one isn't what it holds. Those that are always a number are marked so.
  */
 const computed = new Map<string, Value>([
-  ...'RANDOM SRANDOM SECONDS EPOCHSECONDS BASH_MONOSECONDS LINENO BASHPID BASH_SUBSHELL HISTCMD PPID UID EUID'
+  ...'RANDOM SRANDOM SECONDS EPOCHSECONDS BASH_MONOSECONDS LINENO BASHPID BASH_SUBSHELL HISTCMD PPID UID EUID GROUPS BASH_ARGC BASH_LINENO'
     .split(' ')
     .map((name): [string, Value] => [name, { kind: 'dynamic', numeric: true }]),
-  ...'_ BASH_ALIASES BASH_CMDS BASH_ARGC BASH_ARGV BASH_ARGV0 BASH_COMMAND BASH_EXECUTION_STRING BASH_LINENO BASH_REMATCH BASH_SOURCE BASH_TRAPSIG BASH_VERSINFO BASHOPTS SHELLOPTS COLUMNS LINES COPROC DIRSTACK EPOCHREALTIME FUNCNAME GROUPS OLDPWD OPTARG OPTIND PIPESTATUS PWD'
+  ...'_ BASH_ALIASES BASH_CMDS BASH_ARGV BASH_ARGV0 BASH_COMMAND BASH_EXECUTION_STRING BASH_REMATCH BASH_SOURCE BASH_TRAPSIG BASH_VERSINFO BASHOPTS SHELLOPTS COLUMNS LINES COPROC DIRSTACK EPOCHREALTIME FUNCNAME OLDPWD OPTARG OPTIND PIPESTATUS PWD'
     .split(' ')
     .map((name): [string, Value] => [name, { kind: 'dynamic' }]),
 ]);
@@ -5227,6 +5240,30 @@ const startingIntegers = ['RANDOM', 'SRANDOM', 'OPTIND', 'HISTCMD', 'BASHPID'];
 
 function lookupIn(state: State): Lookup {
   return (name) => computed.get(name) ?? state.frozen.get(name) ?? state.vars.get(name);
+}
+
+/**
+ * Variables Bash gives a value as it starts when the environment has none (`TERM` is `dumb`, `HOSTTYPE` the machine's):
+ * one the script never assigned isn't unset.
+ */
+const startupDefaults = new Map<string, Value>(
+  'BASH BASH_LOADABLES_PATH BASH_VERSION COMP_WORDBREAKS HOSTNAME HOSTTYPE IFS MACHTYPE OSTYPE PATH PS4 SHELL TERM'
+    .split(' ')
+    .map((name): [string, Value] => [name, { kind: 'dynamic' }])
+    .concat([
+      ['SHLVL', { kind: 'dynamic', numeric: true }],
+      ['OPTERR', { kind: 'dynamic', numeric: true }],
+    ]),
+);
+
+/**
+ * A variable as arithmetic reads it, whose value it evaluates in turn: `_`, `BASH_REMATCH` and the variables Bash starts
+ * with hold what the script can't see (`: 'a[$(ls)]'; (( _ ))` runs `ls`).
+ */
+function arithmeticLookup(state: State, name: string): Value | undefined {
+  // An integer's value was evaluated as it was assigned: `OPTIND` after `getopts`.
+  if (state.integers.has(name) && !state.maybeIntegers.has(name)) return { kind: 'dynamic', numeric: true };
+  return lookupIn(state)(name) ?? startupDefaults.get(name);
 }
 
 /** An alias Bash is reading the text of, and where that text is in the source being parsed. */
@@ -6035,7 +6072,7 @@ function globSecret(arg: Extract<Arg, { kind: 'dynamic' }>, dots: boolean | unde
   const unplaced = patterns.map(tildeRest).find((rest) => rest !== undefined);
   if (unplaced !== undefined && secretSuffix(unplaced.replace(/^.*[*?[\]]/s, ''))) return true;
   // Of what comes after the part only known at run time, what follows its last wildcard is all that is certain.
-  if (arg.pattern === undefined && secretSuffix(staticEnd(arg.text).replace(/^.*[*?[\]]/s, ''))) return true;
+  if (arg.pattern === undefined && secretSuffix((knownEnd(arg.text) ?? '').replace(/^.*[*?[\]]/s, ''))) return true;
   return patterns.some((glob) =>
     [glob, cwd === undefined ? undefined : resolvePath(cwd, glob, home)].some((path) => path !== undefined && secretGlob(path, dots)),
   );

@@ -1,7 +1,7 @@
 import { anyWords, flag, isOption, normalize, readCobra, type CommandSpec, type DryRunSpec, type OptionSpec, type Parsed } from './argv.ts';
-import { jqReadsEnvironment, staticEnd } from './secrets.ts';
+import { jqReadsEnvironment } from './secrets.ts';
 import type { Arg, Effect } from './types.ts';
-import { dynamicArg, resolveWords } from './words.ts';
+import { dynamicArg, knownEnd, resolveWords } from './words.ts';
 
 /**
  * An option from its spellings, space-separated: a trailing `=` takes a value (`-n= --lines=`), `=?` an attached one
@@ -6138,7 +6138,8 @@ const programs: Record<string, CommandSpec> = {
       const socket = (arg: Arg) =>
         arg.kind === 'static'
           ? /^\/+inet[46]?\//.test(arg.value)
-          : /^\/+inet[46]?(\/|$)/.test(arg.prefix) || (arg.prefix === '' && /^[\w-]*$/.test(staticEnd(arg.text).split('/').at(-1)!));
+          : /^\/+inet[46]?(\/|$)/.test(arg.prefix) ||
+            (arg.prefix === '' && /^[\w-]*$/.test((knownEnd(arg.text) ?? '.').split('/').at(-1)!));
       if (parsed.positionals.some(socket)) parsed.effects.add('network');
       if (['--file', '--source', '--include', '--exec'].some((name) => parsed.options[name] !== undefined)) return;
       const [program] = parsed.positionals;

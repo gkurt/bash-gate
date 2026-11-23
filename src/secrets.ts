@@ -82,15 +82,6 @@ export function secretDirectory(path: string): boolean {
 }
 
 /**
- * The end of a word's text after its last expansion, unquoted (`.ts` of `"$name.ts"`, `/.env` of `"$PWD"/.env`): what's
- * known of a value only known at run time. Empty when it ends in one.
- */
-export function staticEnd(text: string): string {
-  const end = /(?:\$\{[^}]*\}|\$\([^]*\)|\$[\w@*#?$!-]|`[^`]*`)([^$`]*)$/.exec(text);
-  return (end ? end[1]! : '').replace(/["']/g, '');
-}
-
-/**
  * Whether a path whose end is `end` and whose start is only known at run time may name a file that holds secrets: it
  * may be any such file when nothing of its end is known, `.env` and a suffix (`.env.md`), or a file of a secret's kind
  * (`x.pem`, `credentials.json`).
@@ -102,7 +93,16 @@ export function secretSuffix(end: string): boolean {
     const name = lower.slice(lower.lastIndexOf('/') + 1);
     // The directory may be any, but the name is known: `/.env`, `/.aws/credentials`, or nothing known of it (`/`). A
     // process's environment is under its number (`/proc/$$/environ`).
-    return name === '' || name === 'environ' || secretFile(lower, false) || secretFile(`x${lower}`, false);
+    if (name === '' || name === 'environ' || secretFile(lower, false) || secretFile(`x${lower}`, false)) return true;
+    // The directories above a credentials file of its name may be its own: `$dir/gh/hosts.yml`, with dir `~/.config`.
+    const [head = '', ...rest] = lower.split('/');
+    return examples.some(
+      (example) =>
+        example.length > rest.length &&
+        example.at(-1) === name &&
+        example.at(-rest.length - 1)!.endsWith(head) &&
+        secretFile([...example.slice(0, -rest.length), ...rest].join('/'), false),
+    );
   }
   return secretFile(`x${lower}`, false) || secretFile(`.env${lower}`, false) || examples.some((example) => example.at(-1)!.endsWith(lower));
 }

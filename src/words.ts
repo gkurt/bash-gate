@@ -511,6 +511,34 @@ function undecodable(part: AnsiCQuotedPart): boolean {
   return false;
 }
 
+/**
+ * What every word `text` becomes is known to end with, where a part of it is only known at run time: the text after its
+ * last such part, every variable taken as unknown (`.ts` of `"$name".ts`). Nothing when an unquoted one may split it,
+ * as each field but the last may end anywhere (`$x.ts` with `x='.env y'`). `null` when it's only numbers (`$((i))`).
+ * Nothing either for text that isn't such a word (`…`, what a program reads from its input).
+ */
+export function knownEnd(text: string): string | null {
+  const word = parseWord(text);
+  if (!word?.parts || bracesDisagree(word) || braceTexts(word.text, word.parts)) return '';
+  const alternatives = resolveParts(word.parts, () => undefined, false);
+  if (!alternatives) return '';
+  const ends = new Set(alternatives.map(segmentsEnd));
+  return ends.size === 1 ? [...ends][0]! : '';
+}
+
+function segmentsEnd(segments: Segment[]): string | null {
+  if (segments.every((segment) => segment.kind === 'text')) return '';
+  if (segments.every((segment) => segment.kind === 'dynamic' && segment.reason === 'arithmetic')) return null;
+  let end = '';
+  for (const segment of segments) {
+    if (segment.kind === 'text') end += segment.value;
+    // A glob's matches each end as it does.
+    else if (segment.split && segment.reason !== 'arithmetic' && segment.reason !== 'glob') return '';
+    else end = '';
+  }
+  return end;
+}
+
 function parseWord(text: string): Word | undefined {
   const script = parse(`: ${text}`);
   const command = script.commands[0]?.command;

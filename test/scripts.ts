@@ -215,4 +215,6 @@ export const hiding = [
   "set +B; cat {a,b}; /bin/bash +B -c 'ls {c,d}'",
   "eval 'ls a' > out1; eval > out2; eval '' 2> out3; builtin eval 'cat' < out1 >> out4",
   "cat <<EOF\n$(cat $'jo\\\nined' 'b\\\\\nc' 'd\\\\\\\ne') `ls 'r\\\ns'`\nEOF\ncat <<-EOF\n\t$(sort 't\n\tab' 'x\\\n\ty')\n\tEOF",
+  "c=ls\nPS4='$(local c=cat; $c in) '\nf() { set -x; :; }\nf\ng() { PS4='$(local c=sort; $c out) '; }\nset +x; g; set -x; :",
+  "c=ls; trap '$c dbg' DEBUG\nf() { trap - DEBUG; }\nf; c=cat; :\ntrap - DEBUG; g() { trap '$c err' ERR; }\nh() { trap - ERR; }\ng; h; c=sort; false",
 ];

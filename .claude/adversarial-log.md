@@ -1077,3 +1077,26 @@ Confirmed and fixed:
 - The same seed after `test/scripts.ts` changed: `set -f; eval&> "cat a; ls b"` wrote a file no invocation writes. `eval` returned before anything was recorded, so its redirections were dropped: `eval 'echo x' > .git/hooks/pre-commit`, `eval > ~/.bashrc`, `builtin eval "" 2> .git/config`, `eval cat < .env` → allow. → Opened as a group's are (a `:` invocation holds them), and `code()` hands them to the commands in eval's code.
 9 new escapes cases fail on 4d6dfa5. The nightly counts pass after both, and so does the trace test as root.
 Costs: none. No everyday verdict moved.
+
+## Round 77: shell state and the code Bash runs on its own (fifth loop), 2026-11-23, see commit
+The reviewer (Opus) probed code Bash runs at a time the script doesn't name (traps with every option, prompt strings, `command_not_found_handle`) and arithmetic on variables named by other variables, against real Bash 5.2 with `~/tp` (`covered=false` for each finding). 6 new escapes cases fail on 6d1719d (with round 76's, 24 in all).
+Confirmed and fixed:
+- `c=echo` / `PS4='$(local c=rm; $c -rf /)+ '` / `f() { set -x; :; }` / `f` → allow, walking `echo -rf /`; and the reverse, PS4 set in a function and expanded outside, where `local` fails. Code set to run later was walked with the context it was set in, so `local` acted (or didn't) by where it was written. → `Later.walk` takes the context it runs at (`runningAt`: the calls and returns of where it fires), and `between`'s cache keys on whether it's in a function.
+- `: 'a[$(rm -rf /)]'; (( _ ))`, `(( $_ ))`, `${s:_}`, `x[_]=1`, `[[ … =~ .* ]]; (( BASH_REMATCH ))`, `linux=…; (( OSTYPE ))`, `x86_64=…; (( HOSTTYPE ))`, `dumb=…; (( TERM ))` → allow: arithmetic read a variable the script never assigned as unset, where Bash set it and evaluates its value. `read -r v < notes.txt; : "$v"; (( _ ))` launders a file's text into it. → `arithmeticLookup`: the computed variables, then the ones Bash starts with when the environment has none (`startupDefaults`). An integer (`OPTIND`) and the variables Bash keeps numbers (checked: `GROUPS`, `BASH_ARGC`, `BASH_LINENO`, `SHLVL`; `PIPESTATUS` takes an assignment until the next pipeline) stay numbers.
+- `trap … DEBUG` / `f() { trap - DEBUG; }` / `f` / `c='rm -rf /'` (and ERR, RETURN) → ask with no `rm`, where Bash puts the trap back as the function returns (without functrace, errtrace). → In a function, `trap -` leaves those three in place.
+- `f() { trap '$x -rf /' EXIT; }` / `(readonly x=echo; declare x=rm; f)` / `x=rm` / `f` → ask with no `rm`: `stateKey` left out read-only variables, so the trap's earlier walk was reused. → It has them.
+Rejected or left: trap-only findings ask under `recommended` anyway (trap always asks). Not run: `FUNCNAME` named after the current function; arithmetic errors printing a secret held in `BASH_REMATCH`.
+Costs: arithmetic reading `_`, `PWD`, `COLUMNS`, `LINES`, `PIPESTATUS`, `BASH_REMATCH`, `TERM`, `HOSTNAME`, `OSTYPE` and the like asks. No everyday verdict moved.
+Needs a decision: none.
+
+## Round 76: word expansion and here-documents (fifth loop), 2026-11-23, see commit
+The reviewer (Opus) went through here-documents of every shape, here-strings, shells reading stdin, backquote escaping, nested `${…}`, arithmetic contexts, IFS and glob options against real Bash 5.2 in clean sandboxes with fake credentials files. All held but how a name only known at run time is judged. 11 new escapes cases fail on 6d1719d.
+Confirmed and fixed (each printed a fake credentials file in Bash, under allow):
+- `cat "${NETRC:-${HOME}/.netrc}"`, `cat "${AWS_SHARED_CREDENTIALS_FILE:-${HOME}/.aws/credentials}"`, `cat "${ENV_FILE:-${PWD}/.env}"`, `x=$(cat f); cat "${x%\}}"`, `cat ${x:-'}'}` → `staticEnd`'s regex ended an expansion at its first `}`.
+- `cat ${u:-.env x}a.txt`, `cat $(cat f)a.txt` with `f` holding `.env x`, `head $(cat f)a.txt` with `.e* x` → an unquoted expansion splits, and only the last field ends as the word does.
+- `cat $((1))${u:- .env}`, `cat $((0))$(cat f)`, `cat $((1)).pem`, `cat $((1))/../.env` → a word whose first dynamic part was arithmetic was never a secret.
+- `cat "${XDG_CONFIG_HOME:-${HOME}/.config}/gh/hosts.yml"`, `cat "${DOCKER_CONFIG:-${HOME}/.docker}/config.json"` → a known end with a directory (`/gh/hosts.yml`) was only checked as a whole path.
+→ `knownEnd` (words.ts) reads the end from the parsed word, every variable unknown: nothing when an unquoted expansion may split it, `null` when it's only numbers, and nothing for text that isn't such a word (`…`). `secretSuffix` also tries a known end under the directories of a credentials file of that name. `staticEnd` is gone; gawk's `/inet` check uses `knownEnd` too.
+Left: an alias whose text holds a here-document and then commands asks without listing them (ask, not deny); `bash +O expand_aliases -O expand_aliases -c` expands aliases where the analysis doesn't (ask, not deny).
+Costs: `cat $name.ts` (unquoted, name unknown) asks; so do `cat "$d/config"`, `"$d/config.json"`, `"$d/credentials"` with the directory unknown. No everyday verdict moved.
+Needs a decision: none.
