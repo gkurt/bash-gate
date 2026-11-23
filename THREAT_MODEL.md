@@ -41,7 +41,9 @@ asks about the code itself. A git command that rewrites the work tree may bring 
 a merge, a rebase or a patch anything anyone pushed, and even `HEAD`, the index or a stash (`git checkout -- f`, `reset
 --hard`, `stash pop`) what an earlier command, or this one, committed, staged or stashed. So a read after it is
 unknown, and so are the real paths in it, since a commit may hold a symlink to anywhere. So is what `tsc` copies into its
-output (the JSON its sources import, from wherever they are).
+output (the JSON its sources import, from wherever they are). What it brings in is a read for later commands, not a
+write a policy's path rules see: a branch that holds `.claude/settings.json` or `.mcp.json` changes the agent's own
+settings when checked out or merged, as any of the project's files do, and that's left to the agent, which reads them.
 
 Project code is the code of the project where the script starts (`cwd`), at its real path. Run from anywhere else (`cd .. && npm test`,
 `npm --prefix /tmp/x test`, `git -C /tmp/x commit`, and git with any command there: its config may run code), or given files from elsewhere to run or to find configuration
@@ -88,7 +90,11 @@ Out of scope:
   which is `exec:file` (`exec:arbitrary` when only known at run time); and so is code other programs
   hand to `sh` (`watch`, `git rebase -x`): as Bash in POSIX mode, with a finding for Bash's own syntax, which dash
   reads otherwise (`&>`, `((`, `$'…'`, `[[`, brace expansion) and for builtins dash doesn't have (`declare`, `shopt`,
-  `source`), which it skips. The user's and the system's git config are never read, nor husky's
+  `source`), which it skips. The repository's config also gives `git push` what it keeps of a remote (a mirror, a
+  `+` or `:` push refspec) and `git fetch` and `pull` what prunes or forces local branches (`fetch.prune` or
+  `remote.<name>.prune` with a refspec into them, a `+` refspec into them), as if they were on the command line. The
+  user's and the system's git config are read only for credentials, by a command that prints config (below), never
+  for what they run, nor husky's
   user files (`~/.config/husky/init.sh`, `~/.huskyrc`). Hooks husky wrote are followed to the project's own hook in
   `.husky`, only when their text is exactly what husky 7, 8 or 9 writes; under a hooks path ending in `.` or `..`, where
   husky's dispatcher finds another hook than the folded path, they're a finding. gh's stored aliases and config are never read: a first word gh
@@ -172,7 +178,15 @@ execs kill the process, and so does any x32 system call.
   known, and a known end may be a credentials file's with any directory above it); a loop's file from a static glob
   that matches none of them isn't. A directory that holds one of them (`~/.ssh`, `~/.config`) is a secret read too, for a program that
   may read it recursively, where a symlink leads too; and where the working directory isn't known, a relative name may
-  be in any directory, and `.` may be HOME. `secrets:print` trusts that the programs a spec marks `copies` print what they read unchanged, and
+  be in any directory, and `.` may be HOME. With `fs`, what the filesystem shows counts too. A git config holding a
+  credential (a URL with a password or a token for a user name, an `extraheader`, as actions/checkout keeps the job's
+  token) is a secret read for a program that reads it (`cat .git/config`), and for git commands that print config
+  (`config --list`, `--get`, `--get-regexp`, `remote -v`, `remote get-url`, `ls-remote --get-url`, `var -l`) when the
+  repository's, the user's or the system's holds one; without `fs`, those that print every entry (`config --list`,
+  `--get-regexp`, `var -l`) are. A directory a program reads whole (`grep -r`, `rg`, `diff -r`, `git grep --no-index`)
+  is a secret read when its listing, past `node_modules`, holds a file named as one, a symlink into one, or a `.git`
+  whose config holds a credential; rg's skips hidden names without `--hidden` or `-uu`. One deeper than 16 levels or
+  wider than 20,000 directories may hold one. Without listings, only names count. `secrets:print` trusts that the programs a spec marks `copies` print what they read unchanged, and
   that output redirected to a file, piped into a program that doesn't copy it, or captured by a substitution doesn't
   reach the script's output. `grep` prints the lines it matches whole, unless it only tests, counts or names files
   (`-q`, `-c`, `-l`); `sed`, `awk` and `jq` print a secret when their script may pass a line or value through unchanged
@@ -185,7 +199,12 @@ execs kill the process, and so does any x32 system call.
   For npm, pnpm and bun, the specs say which of their own commands beat a script of the same name, which words they
   run as a script, a file or a command from PATH, and which of their options they know: the one they don't is
   configuration, `exec:arbitrary`. A flag that turns something off (`--ignore-scripts`, `--offline`) counts only
-  given bare: npm reads `--ignore-scripts=false` as false. That cargo's builds and bun's runs fetch only from the
+  given bare: npm reads `--ignore-scripts=false` as false. pnpm 11 installs before it runs a script or `exec` where
+  the dependencies aren't installed (`verify-deps-before-run`): with `fs`, when where it installs (the workspace root,
+  else the project) has no `node_modules/.modules.yaml`, the command has `network` and `fs:write` and the project's
+  install scripts are walked before it. Dependencies installed but out of date aren't seen, and without `fs` it isn't
+  looked for. The pnpm a `packageManager` field names, which pnpm fetches and runs, is the project's, as its
+  dependencies are. That cargo's builds and bun's runs fetch only from the
   registries and git hosts the project names (`network:read`). Checked against npm 11, pnpm 11 and bun 1.4. That `tsc` (TypeScript 7, whose
   configuration is JSON) writes only what it emits, and `biome` only the kinds of file it formats; and that a formatter
   keeps every value in a JSON file, so `biome` leaves a package.json's scripts as they were.

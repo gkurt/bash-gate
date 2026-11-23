@@ -137,7 +137,7 @@ const policy: Policy = {
   .env.example .env`) (`.env` and its variants but templates like `.env.example`, `.envrc`,
   `.dev.vars`, SSH private keys, `*.pem`, `*.key`, `*.ppk`, `*.kdbx`, `.netrc`, `.npmrc`, `.my.cnf`, `.htpasswd`,
   `~/.aws/credentials`, any file in `~/.kube`, gcloud and Azure credentials, git's, agents', registries' and cloud
-  CLIs' credentials files, `*.tfstate`, `*.tfvars`, `/proc/*/environ`, and their backups (`~`, `.bak`, `.orig`, `.old`); a directory holding them read recursively (as written, resolved or where a symlink leads; `grep -r` and `rg` with no path read the working directory), and a relative name or `.` where the working directory isn't known (`cd ~/.aws; cat credentials`); and a
+  CLIs' credentials files, `*.tfstate`, `*.tfvars`, `/proc/*/environ`, and their backups (`~`, `.bak`, `.orig`, `.old`); a directory holding them read recursively (as written, resolved or where a symlink leads; `grep -r` and `rg` with no path read the working directory), with `fs` one whose listing holds them, past `node_modules` (`grep -r x .`, `rg`, `diff -r`, `git grep --no-index`; rg reads hidden names only with `--hidden` or `-uu`), and a relative name or `.` where the working directory isn't known (`cd ~/.aws; cat credentials`); and a
   name only known at run time, from a substitution, input, a variable or an argument, unless its known end rules a
   secret out: `cat "$f"`, `cat $(…)`, `cat $name.ts` (it may split), `cat "$d/gh/hosts.yml"`, `xargs cat`,
   `find -exec cat {}`, but not `cat "$name.ts"` or a loop's file from a static glob that matches none,
@@ -151,8 +151,10 @@ const policy: Policy = {
   `test`, which leaves its last word in `$_`; not as a number and not under `set -x`), and what a tool prints of its own (`kubectl get secret -o yaml`, any kubectl command printing a Secret
   with `-o` or `-v=8` and up, `kubectl config view`, `helm get values`, `helm status -o json`, a helm dry run with
   `--reuse-values` or `=server` unless `--hide-secret`, `terraform output
-  -json`, `terraform state pull`). A file named only by a word known at run time (`cat
-  "$f"`), or read by a recursive search (`grep -r`), isn't known to be one. `network:read` only reads, from a host already set up:
+  -json`, `terraform state pull`), and git's config where it holds a credential (a URL with a password or a token, an
+  `extraheader`): read as a file (`cat .git/config`) or printed by git (`config --list`, `--get`, `--get-regexp`,
+  `remote -v`, `remote get-url`, `ls-remote --get-url`, `var -l`), from the repository's, the user's or the system's
+  config with `fs`, and without it, by those that print every entry (`config --list`, `--get-regexp`, `var -l`). `network:read` only reads, from a host already set up:
   `git fetch` and `git ls-remote` from a remote given by its name (or none), and the `gh` commands that look
   (`gh pr view`, `gh run list`, `gh search`). They have `network` instead once the command line may say where to go:
   a URL or a path, `git -c`, `--git-dir`, `gh -R HOST/OWNER/REPO`, `--web`, an argument only known at run time, or an
@@ -254,7 +256,9 @@ It allows project code (`exec:project`) as it does git hooks: the scripts, tests
 `cargo` run (`npm test`, `bun typecheck`, `cargo build`), and the tools those scripts run (`tsc`, `biome`, `oxlint`,
 `oxfmt`, `eslint`, `prettier`, `vitest`, `jest`, `tsdown`, `vite`), unless they also install, publish, delete, write
 outside the working directory, or run code the analysis can't place. cargo's builds and bun's runs may fetch the
-dependencies they haven't got (`network:read`, which runs). Project code is the project's where the script starts, at
+dependencies they haven't got (`network:read`, which runs). pnpm installs before a script or `exec` when the
+dependencies aren't installed: with `fs`, where there's no `node_modules/.modules.yaml`, that's `network` and asks, and
+the project's install scripts are walked. Project code is the project's where the script starts, at
 its real path: another directory's scripts, hooks or tests (`cd .. && npm test`, `bun test /tmp/x.test.ts`, `cd
 link` to elsewhere), another workspace or package (`npm -w ../b test`, `pnpm --filter`, `cargo test -p b`), or project
 code run after git rewrote the work tree, are `exec:file` and ask. A redirection to Bash's `/dev/tcp` or `/dev/udp` is
@@ -293,7 +297,8 @@ check('git commit -m wip', recommended, { cwd: process.cwd(), fs });
 With `fs`, Git repository config (including `include.path`, `config.worktree` and `.git` pointer files), the Git hooks
 a command runs, SSH config files passed with `-F`, and the package.json scripts npm, pnpm and bun run (with their `pre` and `post`
 scripts) are read and walked as code, and each
-invocation gets the `realpaths` of its paths. `make` remains `exec:project`; Makefiles aren't parsed.
+invocation gets the `realpaths` of its paths. The repository's config gives `git push` a mirror or a forcing refspec it
+keeps, and `git fetch` the pruning and forcing refspecs that delete or move local branches, as if on the command line. `make` remains `exec:project`; Makefiles aren't parsed.
 
 The hooks are each command's own (`pre-commit`, `post-checkout`, `pre-push`…), plus `post-index-change` and
 `reference-transaction` for every command: git runs those whenever it writes the index (`git status` does) or a ref.
@@ -475,7 +480,8 @@ bun run checks   # tsc, then bun test
   call whatever the project's configuration names, with the user's credentials.
 - **`secrets:read` is known by name.** A file is a secret by its name or where it is, and a variable by its name: a
   secret in `config.json`, in a variable named `DB_URL`, read through a word only known at run time (`cat "$f"`,
-  `xargs cat`, `find -exec cat {} +`), or by a recursive search or a bare `*` that happens to reach one, isn't one. git prints what its index and stashes hold: a `git add` that names a secret and a `git stash` of untracked or ignored files (`-u`, `-a`) are `secrets:read`, where `git add -A` and `git add -f .`, which name none, aren't. A kubeconfig's and terraform's own credentials are used, not read, by the commands that reach a cluster
+  `xargs cat`, `find -exec cat {} +`), or by a bare `*` that happens to reach one, isn't one, and nor is one a
+  recursive search reaches without a listing to show it. git prints what its index and stashes hold: a `git add` that names a secret and a `git stash` of untracked or ignored files (`-u`, `-a`) are `secrets:read`, where `git add -A` and `git add -f .`, which name none, aren't. A kubeconfig's and terraform's own credentials are used, not read, by the commands that reach a cluster
   or a provider.
 - **What a specified program writes is what its spec says.** With `fs`, a file is unknown once a redirection, a spec's
   write, a work tree git rewrites, or a program that may write anything may have reached it. A program whose spec

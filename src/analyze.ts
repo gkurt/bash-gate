@@ -25,6 +25,7 @@ import { basename, followsLinks, isSystemPath, resolvePath } from './paths.ts';
 import {
   arithmeticNames,
   expandedNames,
+  gitCredential,
   printsEnvironment,
   secretDirectory,
   secretFile,
@@ -32,7 +33,7 @@ import {
   secretSuffix,
   secretVariable,
 } from './secrets.ts';
-import { gitConfig, specFor } from './specs.ts';
+import { gitConfig, gitPrintsConfig, specFor } from './specs.ts';
 import type { Analysis, Arg, Effect, FindingKind, Invocation } from './types.ts';
 import {
   bracesDisagree,
@@ -505,6 +506,55 @@ function teesToOutput(node: CommandNode): boolean {
 const contentBlind =
   /^(echo|printf|ls|stat|test|\[|touch|mkdir|rmdir|rm|unlink|basename|dirname|realpath|readlink|which|type|command|du|chmod|chown|chgrp|find|cd|pushd|popd|true|false|:)$/;
 
+/** Git's config files: a repository's, a worktree's, the user's and the system's. */
+const gitConfigFile =
+  /(^|\/)\.git\/(config|config\.worktree|worktrees\/[^/]+\/config\.worktree)$|\/\.gitconfig$|\/\.config\/git\/config$|^\/etc\/gitconfig$/i;
+
+/**
+ * What a program that reads directories whole reads: the directories it's given (`grep -r`, `-R`, `rg`, `diff -r`, `git
+ * grep --no-index` or `--untracked`, `git diff --no-index`), whether hidden files among them (rg reads none without
+ * `--hidden` or `-uu`), and the globs it limits files to (`--include`, rg's `-g`). An option the spec doesn't know may
+ * make it recursive.
+ */
+function recursiveRead(program: string | null, parsed: Parsed): { roots: Arg[]; hidden: boolean; include: string[] } | undefined {
+  const values = (name: string) => (parsed.options[name] ?? []).filter((value): value is Arg => value !== true);
+  const statics = (names: string[]) => names.flatMap(values).flatMap((arg) => (arg.kind === 'static' ? [arg.value] : []));
+  const unknown = parsed.unknownOptions.length > 0 || parsed.maybeOptions;
+  // The first word is the pattern, unless options give it.
+  const patterned = (given: boolean) => (given ? parsed.positionals : parsed.positionals.slice(1));
+  if (program === 'grep' || program === 'egrep' || program === 'fgrep') {
+    if (!unknown && !['--recursive', '--dereference-recursive'].some((name) => parsed.options[name])) return undefined;
+    const given = ['--regexp', '--file'].some((name) => parsed.options[name]);
+    const include = statics(['--include']);
+    return {
+      roots: [...parsed.reads, ...patterned(given)],
+      hidden: true,
+      include: include.length === values('--include').length ? include : [],
+    };
+  }
+  if (program === 'rg') {
+    // `--files` prints the names it would search, not what's in them.
+    if (parsed.options['--files']) return undefined;
+    const given = ['--regexp', '--file'].some((name) => parsed.options[name]);
+    const hidden = unknown || !!parsed.options['--hidden'] || (parsed.options['--unrestricted']?.length ?? 0) >= 2;
+    const globs = values('--glob').length + values('--iglob').length;
+    const include = statics(['--glob', '--iglob']);
+    const limited = include.length === globs && include.every((glob) => !glob.startsWith('!')) && !parsed.options['--type'];
+    return { roots: [...parsed.reads, ...patterned(given)], hidden, include: limited ? include : [] };
+  }
+  if (program === 'diff') {
+    const recursive = parsed.maybeOptions || parsed.unknownOptions.some((name) => /^-[^-]*r|^--recursive$/.test(name));
+    return recursive ? { roots: parsed.positionals, hidden: true, include: [] } : undefined;
+  }
+  const command = parsed.subcommands[0];
+  if (program !== 'git' || (command !== 'grep' && command !== 'diff')) return undefined;
+  if (!parsed.maybeOptions && !parsed.unknownOptions.some((name) => /^--(no-index|untracked|no-exclude-standard)$/.test(name)))
+    return undefined;
+  if (command === 'diff') return { roots: parsed.positionals, hidden: true, include: [] };
+  const paths = patterned(!!parsed.options['-e']);
+  return { roots: paths.length > 0 ? paths : [{ kind: 'static', value: '.' }], hidden: true, include: [] };
+}
+
 /** Whether GLOBIGNORE may be set to something, which turns `dotglob` on. */
 function globIgnored(state: State): boolean {
   const value = state.vars.get('GLOBIGNORE');
@@ -784,6 +834,8 @@ class Walker {
   emitted = new Set<string>();
   /** Invocations already recorded by one reading of code that's being walked again in another (bun's scripts). */
   again: Set<string> | undefined;
+  /** Whether the config of a repository the git being followed takes holds a credential (`gitCredential`). */
+  gitCredentials = false;
   files: Probe | undefined;
   /** Whether code walked may open the shell's output or errors for reading (`1<f`, `<>`): see `redirections`. */
   outputsRead = false;
@@ -3384,7 +3436,21 @@ class Walker {
     let followed = false;
     if (program === 'git') {
       for (const config of parsed.configs) this.gitConfigEntry(config, state, ctx, call);
+      const outer = this.gitCredentials;
+      this.gitCredentials = false;
       followed = this.gitProject(cwd, parsed, state, ctx, { ...call, ...(recorded ? { recorded } : {}) });
+      // What it prints of its config holds a credential kept there: in a config the filesystem shows, or, without
+      // one, in any when it prints every entry.
+      const prints = gitPrintsConfig(parsed);
+      if (
+        prints &&
+        recorded &&
+        (this.gitCredentials || this.userGitCredentials(cwd, parsed, ctx, call) || (prints === 'all' && !followed))
+      ) {
+        for (const effect of ctx.captured ? ['secrets:read' as const] : (['secrets:read', 'secrets:print'] as const))
+          if (!recorded.effects.includes(effect)) recorded.effects.push(effect);
+      }
+      this.gitCredentials = outer;
     } else if (scripts) {
       // Run with `sh -c`, which expands aliases. bun runs `bash -c` where bash is on PATH, which doesn't, and finds a
       // function before a special builtin of its name: both are walked.
@@ -3587,6 +3653,120 @@ class Walker {
     }
   }
 
+  /**
+   * Whether the config git reads beside the repository's holds a credential (`gitCredential`): the user's, the
+   * system's, and a file `--file` names, with what they include. One the analysis can't read as git does may.
+   */
+  userGitCredentials(cwd: string | undefined, parsed: Parsed, ctx: Context, call: Call): boolean {
+    if (!this.files) return false;
+    const visited = new Set<string>();
+    const holds = (path: string) => this.gitConfigHolds(path, true, ctx, call, visited);
+    const named: string[] = [];
+    for (const file of parsed.options['--file'] ?? []) {
+      const path = file !== true && file.kind === 'static' ? resolvePath(cwd, file.value, call.home) : undefined;
+      if (path === undefined || !path.startsWith('/')) return true;
+      named.push(path);
+    }
+    const home = call.home === undefined ? [] : [`${call.home}/.gitconfig`, `${call.home}/.config/git/config`];
+    return [...named, ...home, '/etc/gitconfig'].some(holds);
+  }
+
+  /**
+   * Whether the git config at `path` holds a credential (`gitCredential`), with what it includes when git reads it
+   * (`includes`). One the analysis can't read as git does may; one that isn't there doesn't.
+   */
+  gitConfigHolds(path: string, includes: boolean, ctx: Context, call: Call, visited = new Set<string>(), depth = 0): boolean {
+    if (visited.has(path)) return false;
+    if (depth > 16) return true;
+    visited.add(path);
+    if (this.files!.readFile(path) === null && this.changed(path, ctx, 'contents') === false) return false;
+    const text = this.read(path, ctx, call);
+    if (text === undefined) return false;
+    const { entries, bad } = parseGitConfig(text);
+    if (bad) return true;
+    return entries.some((entry) => {
+      if (!includes || (entry.key !== 'include.path' && !(entry.key.startsWith('includeif.') && entry.key.endsWith('.path'))))
+        return gitCredential(entry.key, entry.value);
+      const included = /[${}]/.test(entry.value)
+        ? undefined
+        : this.openedPath(path.slice(0, path.lastIndexOf('/')) || '/', entry.value, call.home);
+      return included === undefined || this.gitConfigHolds(included, includes, ctx, call, visited, depth + 1);
+    });
+  }
+
+  /**
+   * Paths an invocation reads whose secrets the filesystem shows, past their names: a git config with a credential
+   * (`cat .git/config`), and, for a program that reads directories whole (`grep -r`, `rg`, `diff -r`, `git grep
+   * --no-index`), a directory whose listing holds a file that holds secrets.
+   */
+  secretHolders(
+    program: string | null,
+    parsed: Parsed,
+    reads: Arg[],
+    realpaths: Record<string, string | null> | undefined,
+    ctx: Context,
+    call: Call,
+  ): Set<string> {
+    const held = new Set<string>();
+    const cwd = call.cwd;
+    if (!cwd?.startsWith('/')) return held;
+    const place = (arg: Arg) => (arg.kind === 'static' ? resolvePath(cwd, arg.value, call.home) : undefined);
+    const blind = program !== null && contentBlind.test(program);
+    for (const arg of blind ? [...call.reads, ...ctx.reads] : [...parsed.positionals, ...reads]) {
+      const path = place(arg);
+      if (path === undefined || held.has(path)) continue;
+      const config = [path, realpaths?.[path]].find((each): each is string => typeof each === 'string' && gitConfigFile.test(each));
+      if (config !== undefined && this.gitConfigHolds(config, false, ctx, call)) held.add(path);
+    }
+    const recursive = blind ? undefined : recursiveRead(program, parsed);
+    for (const arg of recursive?.roots ?? []) {
+      const path = place(arg);
+      if (path !== undefined && !held.has(path) && this.listingHolds(path, recursive!.hidden, recursive!.include, ctx, call))
+        held.add(path);
+    }
+    return held;
+  }
+
+  /**
+   * Whether the directory `root` holds a file that holds secrets, by its listing, past `node_modules`: what a program
+   * reading it whole prints. A git config with a credential counts, and so does a symlink into what holds secrets.
+   * `hidden`: whether the program reads hidden files; `include`: the globs it limits files to, when it does. A listing
+   * that isn't known (a finding), or is deeper or wider than the analysis looks, may hold one. Without listings, none
+   * is looked for.
+   */
+  listingHolds(root: string, hidden: boolean, include: string[], ctx: Context, call: Call): boolean {
+    const files = this.files!;
+    if (!files.lists) return false;
+    const matcher = include.length > 0 ? ignore().add(include) : undefined;
+    const queue: [string, number][] = [[root, 0]];
+    for (let next = 0; next < queue.length; next++) {
+      if (next >= 20_000) return true;
+      const [dir, depth] = queue[next]!;
+      const names = files.readDirectory(dir);
+      if (names === undefined) {
+        this.finding(ctx, 'unknown-file', `What \`${dir}\` holds isn't known`, call.span);
+        return true;
+      }
+      if (names === null) continue;
+      if (depth >= 16 && names.length > 0) return true;
+      for (const name of names) {
+        if (!hidden && name.startsWith('.')) continue;
+        if (name.toLowerCase() === 'node_modules') continue;
+        const child = `${dir === '/' ? '' : dir}/${name}`;
+        if (name.toLowerCase() === '.git') {
+          if (this.gitConfigHolds(`${child}/config`, false, ctx, call)) return true;
+          continue;
+        }
+        const relative = child.slice(root === '/' ? 1 : root.length + 1);
+        if (secretFile(child, false) && (!matcher || matcher.ignores(relative))) return true;
+        const real = files.realpath(child);
+        if (typeof real === 'string' && real !== child && (secretFile(real, false) || secretDirectory(real))) return true;
+        queue.push([child, depth + 1]);
+      }
+    }
+    return false;
+  }
+
   /** Whether something is at `path`: `undefined` when that isn't known, or the script may have changed it (a finding). */
   exists(path: string, ctx: Context, call: Call): boolean | undefined {
     if (path.startsWith('~')) {
@@ -3686,6 +3866,8 @@ class Walker {
       load(`${common}/config`, 0, false);
       // What `extensions.worktreeConfig` makes git read as well.
       load(`${gitDir}/config.worktree`, 0, true);
+      if (entries.some((entry) => gitCredential(entry.key, entry.value))) this.gitCredentials = true;
+      if (call.recorded) for (const name of remoteConfigOptions(entries, parsed)) (call.recorded.options[name] ??= []).push(true);
       const hooksPaths = entries.filter((entry) => entry.key.toLowerCase() === 'core.hookspath');
       for (const entry of entries) {
         if (hooksPaths.includes(entry) || !gitConfig(entry.key, entry.value)) continue;
@@ -4091,6 +4273,11 @@ class Walker {
             : [];
     const lifecycle = program === 'bun' || !verb ? undefined : lifecycleScripts[verb];
     if (lifecycle) return this.lifecycle(program, lifecycle, cwd, parsed, ctx, call);
+    // pnpm installs before it runs when the dependencies aren't (`verify-deps-before-run`): it fetches them, writes
+    // `node_modules` and the lockfile, and runs the project's install scripts.
+    const verifies = program === 'pnpm' && (verb === undefined ? given !== undefined : /^(run|test|start|restart|stop|exec)$/.test(verb));
+    const installs = verifies && this.files !== undefined && cwd !== undefined && this.pnpmInstalls(cwd, ctx, call);
+    if (installs) parsed.effects.add('network').add('fs:write');
     if (names.length === 0 || (program === 'bun' && verb === 'test')) return unfollowed;
     // The words after the name are appended to the script, quoted: they're not the project's, and change what it runs
     // (`npm test -- --config /tmp/x.ts`). Where the script isn't walked with them, they may make it run anything.
@@ -4134,6 +4321,12 @@ class Walker {
     }
     if (given) parsed.nested = [];
     const run: [string, string][] = [];
+    const before = installs ? ['pnpm:devPreinstall', 'preinstall', 'install', 'postinstall', 'preprepare', 'prepare', 'postprepare'] : [];
+    for (const scriptName of before) {
+      const script = scripts[scriptName];
+      if (typeof script === 'string') run.push([scriptName, script]);
+      else if (script !== undefined) this.finding(ctx, 'exec-config', `${program} script ${scriptName} is not a string`, call.span);
+    }
     for (const scriptName of names.flatMap((each) => [`pre${each}`, each, `post${each}`])) {
       const script = scripts[scriptName];
       // Without a start script, npm before 12 and pnpm run `node server.js`.
@@ -4272,6 +4465,26 @@ class Walker {
       .split(/\r?\n/)
       .filter((line) => /shell/i.test(line))
       .every((line) => /^\s*shell\s*=\s*(["'])system\1\s*(#.*)?$/.test(line));
+  }
+
+  /**
+   * Whether pnpm installs before it runs in `cwd`: where it installs (the workspace root a `pnpm-workspace.yaml` marks,
+   * up to HOME, else `cwd`) has no `node_modules/.modules.yaml`, or that isn't known.
+   */
+  pnpmInstalls(cwd: string, ctx: Context, call: Call): boolean {
+    let root = cwd;
+    for (let dir = cwd; dir !== call.home;) {
+      const workspace = `${dir === '/' ? '' : dir}/pnpm-workspace.yaml`;
+      // Read as `scriptShell` reads it, which makes a finding of one that isn't known.
+      if (this.files!.readFile(workspace) !== null || this.changed(workspace, ctx, 'contents') !== false) {
+        root = dir;
+        break;
+      }
+      const parent = dir.slice(0, dir.lastIndexOf('/')) || '/';
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return this.exists(`${root === '/' ? '' : root}/node_modules/.modules.yaml`, ctx, call) !== true;
   }
 
   /** The scripts in the package.json in `cwd`, or `undefined` when they can't be read (a finding says why). */
@@ -4582,10 +4795,12 @@ class Walker {
       return dir === undefined ? [] : [{ kind: 'static', value: dir }];
     });
     const realpaths = this.files ? this.realpaths([...parsed.positionals, ...reads, ...writes, ...globbed], ctx, call) : undefined;
-    if (this.readsSecrets(program, argv, parsed, [...call.reads, ...ctx.reads], call, realpaths)) effects.add('secrets:read');
+    const held = this.files ? this.secretHolders(program, parsed, reads, realpaths, ctx, call) : undefined;
+    const redirectedReads = [...call.reads, ...ctx.reads];
+    if (this.readsSecrets(program, argv, parsed, redirectedReads, call, realpaths, held)) effects.add('secrets:read');
     // A secret it only expands in part (`echo ${#GITHUB_TOKEN}`) it doesn't print whole, unless it reads one otherwise.
     const whole =
-      !call.partial || this.readsSecrets(program, argv, parsed, [...call.reads, ...ctx.reads], { ...call, secrets: undefined }, realpaths);
+      !call.partial || this.readsSecrets(program, argv, parsed, redirectedReads, { ...call, secrets: undefined }, realpaths, held);
     if (effects.has('secrets:read') && whole && copies(program, argv, parsed)) effects.add('secrets:print');
     if (ctx.captured) effects.delete('secrets:print');
     // Under `set -x`, Bash traces each expansion to the script's error output, whatever the command's output does.
@@ -4701,8 +4916,12 @@ class Walker {
     redirected: Arg[],
     call: Call,
     realpaths: Record<string, string | null> | undefined,
+    held?: Set<string>,
   ): boolean {
     if (parsed.effects.has('secrets:read')) return true;
+    // What the filesystem shows holds a secret, of what it reads: a git config with a credential, a directory it reads
+    // whole that holds a secret file.
+    if (held && held.size > 0) return true;
     if (call.secrets === 'traced' || (call.secrets && !(program === '[' && quietTest(argv)))) return true;
     if (printsEnvironment(program, argv, parsed.nested.length > 0)) return true;
     const secret = (arg: Arg, short = true) => {
@@ -5005,6 +5224,48 @@ function gitfile(text: string | undefined): string | undefined {
  * comment outside double quotes, single quotes are text, a backslash at a line's end goes on to the next, and the
  * spaces around a value aren't part of it. `bad` when git would refuse the file, or this may read it otherwise.
  */
+/**
+ * The options a repository's own config gives `git push`, `fetch` and `pull`, which its command line doesn't show: a
+ * mirror (`remote.<name>.mirror`) or a `+` or `:` push refspec, and pruning (`fetch.prune`, `remote.<name>.prune`) or a
+ * `+` refspec into local branches or tags, which deletes or moves them as `--force` does. Of the remote the command
+ * names, else of every remote.
+ */
+function remoteConfigOptions(entries: readonly { key: string; value: string }[], parsed: Parsed): string[] {
+  const command = parsed.subcommands[0];
+  if (command !== 'push' && command !== 'fetch' && command !== 'pull') return [];
+  const truthy = (value: string) => !/^(false|no|off|0)?$/i.test(value);
+  const first = parsed.positionals[0];
+  const remote = first?.kind === 'static' ? first.value.toLowerCase() : undefined;
+  const remotes = new Set(entries.flatMap((entry) => /^remote\.(.+)\.[^.]+$/.exec(entry.key)?.[1] ?? []));
+  const named = remote !== undefined && remotes.has(remote);
+  const options: string[] = [];
+  const refspecs = parsed.positionals.slice(1).flatMap((arg) => (arg.kind === 'static' ? [arg.value] : []));
+  let prune = false;
+  for (const { key, value } of entries) {
+    if (key === 'fetch.prune') prune ||= truthy(value);
+    if (key === 'fetch.prunetags' && truthy(value)) options.push('--prune-tags');
+    const own = /^remote\.(.+)\.([^.]+)$/.exec(key);
+    if (!own || (named && own[1] !== remote)) continue;
+    const name = own[2]!;
+    if (command === 'push') {
+      if (name === 'mirror' && truthy(value)) options.push('--mirror');
+      if (name === 'push' && value.startsWith('+')) options.push('--force');
+      if (name === 'push' && value.startsWith(':')) options.push('--delete');
+    } else {
+      if (name === 'prune') prune ||= truthy(value);
+      if (name === 'prunetags' && truthy(value)) options.push('--prune-tags');
+      if (name === 'fetch') refspecs.push(value);
+    }
+  }
+  if (command === 'push') return options;
+  for (const refspec of refspecs) {
+    const destination = refspec.split(':')[1];
+    if (destination === undefined || destination.startsWith('refs/remotes/')) continue;
+    if (prune || refspec.startsWith('+')) options.push('--force');
+  }
+  return options;
+}
+
 function parseGitConfig(text: string): { entries: { key: string; value: string }[]; bad: boolean } {
   const entries: { key: string; value: string }[] = [];
   let section = '';

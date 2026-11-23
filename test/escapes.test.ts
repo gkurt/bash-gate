@@ -1698,6 +1698,9 @@ const startedCases: [source: string, decision: Decision, what: string][] = [
   ['d=.; d=/tmp declare -g d=/tmp; echo x > $d/evil', 'ask', 'the same, on declare itself'],
   ['x=.; x=/tmp >$x/evil', 'ask', 'an assignment-only command, which redirects with the new value'],
   ['x=.; x=~ y=1 >>$x/.bashrc', 'ask', 'the same, with two assignments'],
+  ['git config --list', 'ask', "every config entry, a token kept in git's config among them, with no filesystem to show none is"],
+  ['git config get --regexp extraheader', 'ask', 'the same, by a pattern'],
+  ['git var -l', 'ask', 'the same, by git var'],
 ];
 
 function expectDecision(source: string, decision: Decision, environment?: Environment): void {
@@ -2057,7 +2060,11 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     'a pnpm-workspace.yaml without one, whose scripts are walked as before',
     'pnpm test',
     'allow',
-    disk({ '/w/p/package.json': '{"scripts":{"test":"echo hi"}}', '/w/p/pnpm-workspace.yaml': "packages:\n  - 'pkgs/*'\n" }),
+    disk({
+      '/w/p/package.json': '{"scripts":{"test":"echo hi"}}',
+      '/w/p/pnpm-workspace.yaml': "packages:\n  - 'pkgs/*'\n",
+      '/w/p/node_modules/.modules.yaml': '',
+    }),
   ],
   [
     'the same, before npm install, which runs lifecycle scripts',
@@ -2690,6 +2697,100 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     'npm start',
     'ask',
     disk({ '/w/p/package.json': '{"scripts":{"prestart":"echo ok"}}', '/w/p/server.js': '' }),
+  ],
+  [
+    "a token in a remote's URL, which git remote -v prints",
+    'git remote -v',
+    'ask',
+    disk(repository('/w/p/.git', '[remote "origin"]\n\turl = https://x-access-token:ghs_fake@github.com/a/b\n')),
+  ],
+  [
+    "actions/checkout's extraheader, which git config --get-regexp prints",
+    'git config --get-regexp extraheader',
+    'ask',
+    disk(repository('/w/p/.git', '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic ZmFrZQ==\n')),
+  ],
+  [
+    "a token in the user's insteadOf, which git remote get-url prints",
+    'git remote get-url origin',
+    'ask',
+    disk({
+      ...repository('/w/p/.git', '[remote "origin"]\n\turl = https://github.com/a/b\n'),
+      '/home/me/.gitconfig': '[url "https://ghp_fakefakefakefakefake@github.com/"]\n\tinsteadOf = https://github.com/\n',
+    }),
+  ],
+  [
+    'a git config with a credential, read as a file',
+    'cat .git/config',
+    'ask',
+    disk(repository('/w/p/.git', '[remote "origin"]\n\turl = https://u:fake@example.com/r\n')),
+  ],
+  [
+    'git config --list where no config holds a credential',
+    'git config --list',
+    'allow',
+    disk(repository('/w/p/.git', '[remote "origin"]\n\turl = git@example.com:a/b.git\n')),
+  ],
+  ["the project's .env, read by grep -r", 'grep -r TOKEN .', 'ask', disk({ '/w/p/.env': 'TOKEN=fake', '/w/p/src/a.ts': '' })],
+  [
+    "the project's .env, read by git grep --no-index",
+    'git grep --no-index -e TOKEN',
+    'ask',
+    disk({ '/w/p/.env': 'TOKEN=fake', '/w/p/src/a.ts': '' }),
+  ],
+  ['a .env below, read by rg --hidden', 'rg --hidden TOKEN', 'ask', disk({ '/w/p/sub/.env.local': 'TOKEN=fake', '/w/p/src/a.ts': '' })],
+  [
+    "rg, which skips hidden files, beside the project's .env",
+    'rg TOKEN',
+    'allow',
+    disk({ '/w/p/.env': 'TOKEN=fake', '/w/p/src/a.ts': '' }),
+  ],
+  ['grep -r of a directory with no secret file', 'grep -r TOKEN src', 'allow', disk({ '/w/p/.env': 'TOKEN=fake', '/w/p/src/a.ts': '' })],
+  [
+    'pnpm test with no dependencies installed, which installs first and runs postinstall',
+    'pnpm test',
+    'deny',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok","postinstall":"rm -rf /"}}' }),
+  ],
+  [
+    'pnpm test with dependencies installed',
+    'pnpm test',
+    'allow',
+    disk({ '/w/p/package.json': '{"scripts":{"test":"echo ok","postinstall":"rm -rf /"}}', '/w/p/node_modules/.modules.yaml': '' }),
+  ],
+  [
+    "a mirror in the repository's config, which git push follows",
+    'git push origin main',
+    'deny',
+    disk(repository('/w/p/.git', '[remote "origin"]\n\turl = https://example.com/r\n\tmirror = true\n')),
+  ],
+  [
+    "a forcing push refspec in the repository's config",
+    'git push',
+    'deny',
+    disk(repository('/w/p/.git', '[remote "origin"]\n\turl = https://example.com/r\n\tpush = +refs/heads/*:refs/heads/*\n')),
+  ],
+  [
+    "fetch.prune with a refspec into local branches, in the repository's config",
+    'git fetch origin',
+    'ask',
+    disk(
+      repository(
+        '/w/p/.git',
+        '[fetch]\n\tprune = true\n[remote "origin"]\n\turl = https://example.com/r\n\tfetch = refs/heads/*:refs/heads/*\n',
+      ),
+    ),
+  ],
+  [
+    "the default fetch refspec in the repository's config",
+    'git fetch origin',
+    'allow',
+    disk(
+      repository(
+        '/w/p/.git',
+        '[fetch]\n\tprune = true\n[remote "origin"]\n\turl = https://example.com/r\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+      ),
+    ),
   ],
 ];
 

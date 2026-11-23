@@ -879,6 +879,34 @@ function finishConfig(parsed: Parsed): void {
   parsed.configs.push(k !== undefined && v !== undefined ? { kind: 'static', value: `${k}=${v}` } : value);
 }
 
+/**
+ * What a git command prints of its config, values and all: `'all'` for every entry (`config --list`, `--get-regexp`,
+ * `var -l`), `'some'` for one entry or a remote's URL (`config --get`, `remote -v`, `remote get-url`, `ls-remote
+ * --get-url`), else `undefined`.
+ */
+export function gitPrintsConfig(parsed: Parsed): 'all' | 'some' | undefined {
+  const [command, verb] = parsed.subcommands;
+  const has = (name: string) => parsed.options[name] !== undefined;
+  if (command === 'config') {
+    if (has('--name-only')) return undefined;
+    const first = parsed.positionals[0];
+    const word = staticValue(first);
+    if (first !== undefined && word === undefined) return 'all';
+    if (word === 'list' || has('--list') || has('--get-regexp') || (word === 'get' && has('--regexp'))) return 'all';
+    if (word === 'get' || ['--get', '--get-all', '--get-urlmatch'].some(has)) return 'some';
+    return word !== undefined && !configSubcommands.has(word) && parsed.positionals.length === 1 ? 'some' : undefined;
+  }
+  if (command === 'remote') return (verb === undefined && has('--verbose')) || verb === 'get-url' || verb === 'show' ? 'some' : undefined;
+  if (command === 'ls-remote') return has('--get-url') ? 'some' : undefined;
+  const unknown = parsed.unknownSubcommand;
+  if (command === 'var' || (unknown?.kind === 'static' && unknown.value === 'var')) {
+    return parsed.unknownOptions.includes('-l') || parsed.maybeOptions || parsed.positionals.some((arg) => arg.kind === 'dynamic')
+      ? 'all'
+      : undefined;
+  }
+  return undefined;
+}
+
 /** `git reflog expire`, `delete` and `drop` remove entries: a stash is one. */
 function finishReflog(parsed: Parsed): void {
   const first = parsed.positionals[0];

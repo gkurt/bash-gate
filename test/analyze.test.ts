@@ -521,8 +521,9 @@ describe('invocations', () => {
         '/bare/package.json': '{}',
         '/repo/bunfig.toml': null,
         '/bare/bunfig.toml': null,
+        ...npmConfigs,
       },
-      realpaths: { '/repo': '/repo', '/bare': '/bare' },
+      realpaths: { '/repo': '/repo', '/bare': '/bare', '/repo/node_modules/.modules.yaml': '/repo/node_modules/.modules.yaml' },
     });
     const run = (source: string) => {
       const analysis = analyze(source, { cwd: '/repo', fs });
@@ -632,7 +633,11 @@ describe('invocations', () => {
   test("a package.json the script writes first isn't the one its scripts are read from", () => {
     const fs = snapshot({
       files: { '/repo/package.json': JSON.stringify({ scripts: { test: 'cat ok' } }), ...npmConfigs },
-      realpaths: { '/repo': '/repo', '/repo/package.json': '/repo/package.json' },
+      realpaths: {
+        '/repo': '/repo',
+        '/repo/package.json': '/repo/package.json',
+        '/repo/node_modules/.modules.yaml': '/repo/node_modules/.modules.yaml',
+      },
     });
     const environment = { cwd: '/repo', fs };
     expect(check('npm test', recommended, environment).decision).toBe('allow');

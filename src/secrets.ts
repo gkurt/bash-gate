@@ -120,6 +120,19 @@ export function secretFile(path: string, short = true): boolean {
   return (secretNames.test(name) && !notSecret.test(name)) || secretPaths.test(lower) || (short && shortName.test(path));
 }
 
+/** A URL with a password, or with a user name long enough to be a token (`https://ghp_…@github.com`). */
+const credentialUrl = /[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@:]*:[^\s/@]+|[^\s/@:]{17,})@/i;
+
+/**
+ * Whether a git config entry holds a credential that git prints as it is (`git config --list`, `git remote -v`): an
+ * `extraheader` (actions/checkout keeps the job's token in one), or a URL with a password or a token in its key
+ * (`url.<URL>.insteadOf`) or value.
+ */
+export function gitCredential(key: string, value: string): boolean {
+  if (/(^|\.)extraheader$/i.test(key) && value !== '') return true;
+  return credentialUrl.test(key) || credentialUrl.test(value);
+}
+
 /**
  * Whether a glob, as written, may match a file that holds secrets: filled in with the least and the most its
  * wildcards may stand for, or matching one of `examples` (`.e?v`, `~/.aws/*`). A last part with no text of its own
