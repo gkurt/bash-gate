@@ -145,7 +145,11 @@ export const { script: generatedScript } = fc.letrec<{ word: string; command: st
       fc.tuple(fc.constantFrom(...aliases), fc.oneof(literalCommand, fc.constant('sudo '))).map(([a, code]) => `alias ${a}=${quote(code)}`),
       fc.tuple(fc.constantFrom(...functions), block).map(([f, body]) => `${f}() {\n${body}\n}`),
       fc.tuple(fc.constantFrom('eval', '/bin/bash -c'), block).map(([how, code]) => `${how} ${quote(code)}`),
-      fc.tuple(block, fc.constantFrom('EXIT', 'ERR', 'DEBUG')).map(([code, signal]) => `trap ${quote(code)} ${signal}`),
+      // Not a `continue` before every command: it would skip the loop's counter too, without end.
+      fc
+        .tuple(block, fc.constantFrom('EXIT', 'ERR', 'DEBUG'))
+        .filter(([code, signal]) => signal !== 'DEBUG' || !code.includes('continue'))
+        .map(([code, signal]) => `trap ${quote(code)} ${signal}`),
       fc.constantFrom('trap - EXIT', 'trap - ERR', "trap '' DEBUG"),
       fc.tuple(command, fc.constantFrom('&&', '||', '|'), command).map((parts) => parts.join(' ')),
       command.map((code) => `! ${code}`),

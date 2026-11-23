@@ -304,10 +304,18 @@ function braceTexts(text: string, parts: readonly WordPart[]): string[] | undefi
     .map((part) => part.text)
     .join('');
   // A `$` that brace expansion puts before a quote starts no `$'…'` or `$"…"`: those were read before it (`{$,}'s'` is
-  // `$s s`).
+  // `$s s`). One that ends `$$`, the shell's PID, isn't one.
   const join = (left: string, right: string) =>
-    /(^|[^\\])(\\\\)*\$$/.test(left) && /^['"]/.test(right) ? `${left.slice(0, -1)}\\$${right}` : left + right;
+    loneDollar(left) && /^['"]/.test(right) ? `${left.slice(0, -1)}\\$${right}` : left + right;
   return braceItems(parts[at]!.text)!.map((item) => join(join(before, item), after));
+}
+
+/** Whether text ends in a `$` that's alone: not escaped, and not the second of `$$`. */
+function loneDollar(text: string): boolean {
+  const dollars = /\$*$/.exec(text)![0].length;
+  const backslashes = /\\*$/.exec(text.slice(0, text.length - dollars))![0].length;
+  // An escaped first `$` is text, and the rest pair up from there.
+  return (dollars - (backslashes % 2)) % 2 === 1;
 }
 
 /**

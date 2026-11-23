@@ -1409,3 +1409,9 @@ Rejected or left: `GCC_EXEC_PREFIX` ran nothing in the reviewer's run (made sens
 Costs: `tsc FILE…` without an output directory asks. No everyday verdict moved.
 Needs a decision:
 - `tsc -p .` (and `tsc` with a tsconfig that sets no `outDir`) emits beside sources the project imports from outside it, the same as `tsc a.ts`. Making it ask moves `npm run build` and `bun run build` in everyday.test.ts (`tsc -p .`, allow → ask). My recommendation: with `fs`, read the tsconfig `-p` names (and those it extends): when it sets `outDir`, `outFile` or `noEmit`, keep allow; otherwise tsc may write anywhere. Without `fs`, keep it as project code's own.
+
+## Differential run L: the generated tests and sweeps at nightly counts on ad36525, 2026-11-24, see commit
+Two failures, neither from the line-skip code of round 98:
+- Mutated: `esacs=a; cat {$$,}'s',d}e …` ran `cat <pid>s,d}e …`, which wasn't predicted (seed 404771994). Round 88's brace join escaped the `$` before a quote even as the second of `$$`, the shell's PID. → Only a lone `$` (`loneDollar`) is escaped; checked against Bash for `{$,}`, `{$$,}`, `{$$$,}`, `{\$,}`, `{\$$,}`, `{\\$,}` before `'s'`. A script in `test/scripts.ts` fails on ad36525's `words.ts`.
+- Generated: `while c=$((c + 1)); (( c < 4 )); do trap 'continue 2' DEBUG; done` never ended in Bash (seed 1942130781): a DEBUG trap's `continue` runs before the loop's counter too. A generator bug: DEBUG traps no longer get a `continue`.
+Both seeds replay clean, and the generated tests pass at `BASH_RUNS=4000`. The sweeps on seed 163832091 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered.
