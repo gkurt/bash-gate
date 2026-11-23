@@ -614,6 +614,38 @@ function recursiveRead(program: string | null, parsed: Parsed): { roots: Arg[]; 
   return { roots: paths.length > 0 ? paths : [{ kind: 'static', value: '.' }], hidden: true, include: [] };
 }
 
+/** Variables Bash makes read-only as it starts: assigning one is an error. */
+const bashReadonly = ['BASHOPTS', 'BASH_VERSINFO', 'EUID', 'PPID', 'SHELLOPTS', 'UID'];
+
+/**
+ * Whether arithmetic Bash expands (`$((…))`) may fail, which skips the rest of the line: unless it's plain numbers and
+ * variables that hold them, with no division, remainder, power, base, octal or expansion, it may (`$((1/0))`,
+ * `$((08))`, `$((x))` with `x='1 +'`).
+ */
+function arithmeticMayFail(text: string, state: State): boolean {
+  if (/[/%#$`\\'"[]|\*\*|0[xX]|(^|[^\w])0\d*[89]/.test(text)) return true;
+  return (text.match(/[A-Za-z_]\w*/g) ?? []).some((name) => {
+    const value = arithmeticLookup(state, name);
+    if (value === undefined || (value.kind === 'dynamic' && value.numeric)) return false;
+    return !(value.kind === 'static' && /^\s*[-+]?(0|[1-9]\d*)?\s*$/.test(value.value));
+  });
+}
+
+/**
+ * Whether a parameter expansion may fail as Bash expands it: a substring whose length may be negative past its start or
+ * whose bounds may be bad arithmetic (`${x:1:-5}`), or an indirection through a value that may not be a name
+ * (`${!x}` with `x='1 +'`).
+ */
+function expansionMayFail(node: Extract<WordPart, { type: 'ParameterExpansion' }>, state: State): boolean {
+  const operation = node.operation;
+  if (operation?.type === 'Slice')
+    return !/^\s*-?\d+\s*$/.test(operation.offset.text) || (operation.length !== undefined && !/^\s*\d+\s*$/.test(operation.length.text));
+
+  if (node.prefix !== '!' || operation?.type === 'Names' || node.index?.value === '@' || node.index?.value === '*') return false;
+  const named = lookupIn(state)(node.parameter);
+  return !(named?.kind === 'static' && /^([A-Za-z_]\w*|\d+)$/.test(named.value));
+}
+
 /** Whether GLOBIGNORE may be set to something, which turns `dotglob` on. */
 function globIgnored(state: State): boolean {
   const value = state.vars.get('GLOBIGNORE');
@@ -693,6 +725,8 @@ export function analyze(source: string, environment: Environment = {}): Analysis
         ]),
       ),
       exported: new Set(Object.keys(environment.env ?? {})),
+      // Those Bash makes read-only, whatever the environment held.
+      frozen: new Map(bashReadonly.map((name): [string, Value] => [name, { kind: 'dynamic' }])),
       functions: new Map(),
       exportedFunctions: new Set(),
       aliases: new Map(),
@@ -711,7 +745,6 @@ export function analyze(source: string, environment: Environment = {}): Analysis
       disabled: new Set(),
       maybeDisabled: new Set(),
       integers: new Set(startingIntegers),
-      frozen: new Map(),
       maybeIntegers: new Set(),
       frames: [],
       cases: new Map(),
@@ -895,6 +928,11 @@ class Walker {
   again: Set<string> | undefined;
   /** Whether the config of a repository the git being followed takes holds a credential (`gitCredential`). */
   gitCredentials = false;
+  /**
+   * Where the code being walked may stop with an expansion error (`$((1/0))`, a read-only variable assigned): Bash then
+   * skips the rest of its line, or of the `eval` or sourced file it's in. What the shell was there, for each.
+   */
+  aborts: State[] | undefined;
   files: Probe | undefined;
   /** Whether code walked may open the shell's output or errors for reading (`1<f`, `<>`): see `redirections`. */
   outputsRead = false;
@@ -1158,10 +1196,33 @@ class Walker {
     }
     // An alias's text leaves out a here-document's body, which is after the command.
     if (!first && unclosed(script)) this.finding(ctx, 'parse-error', 'A here-document is never closed', this.span(ctx, 0, 0));
+    // An alias's text is the rest of its line: an error in it skips what follows the alias too. Other code is Bash's own
+    // to read (a script, `eval`, a sourced file, a trap), where an error skips the rest of the line, and maybe the rest.
+    const outer = this.aborts;
+    const owned = !first || outer === undefined;
+    const aborts: State[] = owned ? [] : outer;
+    this.aborts = aborts;
+    // What's left after a line (or the code) may be what it was where an error skipped the rest: any of those.
+    const skipped = () => {
+      if (aborts.length > 0) settle(state, [clone(state), ...aborts]);
+    };
+    try {
+      this.statements(script, state, ctx, first, whole, skipped);
+    } finally {
+      // Skipped past the end of the alias's text, the rest of its line is the code around it, which settles them.
+      if (owned) skipped();
+      this.aborts = outer;
+    }
+  }
+
+  /** The statements of `script`, each line read with the aliases it begins with (see `script`). */
+  statements(script: ParsedScript, state: State, ctx: Context, first: Aliases | undefined, whole: boolean, skipped: () => void): void {
     let unit = first ? { aliases: first, expanding: ctx.expanding, settled: ctx.settled } : undefined;
     let previous: number | undefined;
     for (const statement of script.commands) {
-      if (!unit || (!whole && previous !== undefined && newLine(ctx.source.slice(previous, statement.pos)))) {
+      const line = previous !== undefined && newLine(ctx.source.slice(previous, statement.pos));
+      if (line) skipped();
+      if (!unit || (!whole && line)) {
         const aliases = snapshot(state, ctx.late);
         // A line of an alias's text was read word by word with the aliases of the line it's in: Bash reads it after the
         // lines before have run, which may change them. An alias Bash is still reading isn't expanded again on its
@@ -1602,6 +1663,8 @@ class Walker {
         return forEachChild(node, (child) => visit(child, { ...ctx, concurrent: true, outputSubstitution: output }, true));
       }
       if (node.type === 'ArithmeticExpansion') {
+        const text = node.text.replace(/^\$(\(\(|\[)/, '').replace(/(\)\)|\])$/, '');
+        if (node.expression === undefined || arithmeticMayFail(text, state)) this.mayAbort(state);
         if (node.expression) this.arithmetic(node.expression, state, ctx);
         return;
       }
@@ -1685,6 +1748,7 @@ class Walker {
           state.vars.set(node.parameter, this.assigned(node.parameter, { kind: 'dynamic' }, state, ctx, call, true));
       }
       if (node.type === 'ParameterExpansion') {
+        if (expansionMayFail(node, state)) this.mayAbort(state);
         if (node.index && node.index.value !== '@' && node.index.value !== '*') this.arithmeticWord(node.index, state, ctx, true);
         if (node.operation?.type === 'Slice') {
           this.arithmeticWord(node.operation.offset, state, ctx, true);
@@ -2070,6 +2134,8 @@ class Walker {
     // of the same name starts with the value (see `Context.temporary`).
     const temporary = new Map<string, Value>();
     for (const assignment of assignments) {
+      // Alone, an assignment to a read-only variable is an error that skips the rest of the line.
+      if (argv.length === 0 && state.frozen.has(assignment.name)) this.mayAbort(state);
       const value = tildeExpanded(
         assignmentValue(assignment, lookup),
         'text' in assignment.value ? assignment.value.text : undefined,
@@ -2772,6 +2838,12 @@ class Walker {
         const disabling = options.some(([letter]) => letter === 'n');
         // -p only prints, and -d removes only a builtin -f loaded: neither turns one on or off.
         if (options.some(([letter]) => letter === 'p' || letter === 'd')) break;
+        // Since Bash 5.1, a name that isn't a builtin is loaded as `enable -f NAME NAME` would, from
+        // BASH_LOADABLES_PATH or the working directory.
+        if (!options.some(([letter]) => letter === 'f') && names.some((value) => value !== undefined && !builtins.has(value))) {
+          effects.push('exec:file');
+          this.finding(ctx, 'loads-code', '`enable` of a name that is no builtin loads one from a shared object', call.span);
+        }
         for (const value of names) {
           if (value === undefined || !builtins.has(value)) continue;
           if (disabling) state.disabled.add(value);
@@ -3875,6 +3947,11 @@ class Walker {
     const home = call.home === undefined ? [] : [`${call.home}/.gitconfig`, `${call.home}/.config/git/config`];
     for (const path of [`${cwd === '/' ? '' : cwd}/.git/config`, ...home]) add(path, 0);
     return family;
+  }
+
+  /** A place the code may stop at with an expansion error (see `aborts`). */
+  mayAbort(state: State): void {
+    this.aborts?.push(clone(state));
   }
 
   /** Whether `path` is a symlink to what holds secrets, by the filesystem. */

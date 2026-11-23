@@ -199,6 +199,14 @@ describe('options', () => {
       expect(analyze(`${name}=x true`).findings.map((finding) => finding.kind)).toContain('sensitive-variable');
   });
 
+  test('enable of a name that is no builtin loads a shared object, unless it only prints or deletes', () => {
+    const kinds = (source: string) => analyze(source).findings.map((finding) => finding.kind);
+    expect(kinds('enable ./evil.so')).toContain('loads-code');
+    expect(kinds('enable -n evil')).toContain('loads-code');
+    expect(kinds('enable -p evil')).not.toContain('loads-code');
+    expect(kinds('enable -n echo')).not.toContain('loads-code');
+  });
+
   test("a temporary assignment doesn't take the variable's case attribute", () => {
     const echoed = (source: string) => analyze(source).invocations.find((invocation) => invocation.program === 'echo')!.argv[1];
     expect(echoed("declare -u x; x=ab eval 'echo $x'")!.kind).toBe('dynamic');

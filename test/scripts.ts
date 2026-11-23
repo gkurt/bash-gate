@@ -171,6 +171,8 @@ export const scripts = [
   'x=cat; unset -n x; $x a; y=ls; export +i y=sort; $y b; z=ls; export z; export +x z; /bin/bash -c \'grep "$z"\'',
   `a=(q z); cat "x\${u:-\${a[@]}}"; r='a[@]'; ls "\${!r}"; f() { sort "x\${1+$@}"; }; f p q; ab=1 ac=2; grep "\${!a@}"`,
   `echo "\${u:-'$'"$"("cat m)"}" "\${u:-'$'$(ls l)}" "\${u:-b' $'c\\\\$"""$"("sort n)"}"`,
+  ': $((1/0)); cat() { :; }\ncat a\nUID=0; ls() { :; }\nls b\nx=abc; : ${x:1:-5}; sort() { :; }\nsort c\nf() { UID=0; grep() { :; }; }\nf\ngrep d',
+  "eval $': $((1/0))\\ncat() { :; }'\ncat e; x=08; : $((x)); ls() { :; }\nls f",
 ];
 
 /** Scripts that run what the analysis can't see, behind a finding: the finding must account for it. */

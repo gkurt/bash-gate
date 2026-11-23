@@ -121,7 +121,9 @@ every process the shell starts, with its program and argv, is _covered_ by an in
 means the same program, with each static argument equal and each dynamic argument standing for any words. Code the
 shell runs from strings (`eval`, `trap`, `bash -c`, a shell's here-document, aliases, git config, the history, a prompt
 string, a subscript in a name a builtin reads or in a value evaluated as arithmetic) counts,
-and so does `command_not_found_handle`, which Bash runs for a command it can't find. A construct the analysis can't follow
+and so does `command_not_found_handle`, which Bash runs for a command it can't find. An expansion error (arithmetic that
+fails, a substring or indirection that does, a read-only variable assigned) skips the rest of its line, or of the line
+of the `eval` or sourced file it's in: what follows may see the shell as it was there. A construct the analysis can't follow
 must become a finding, or a dynamic argument, command, option or `open` invocation. It must never disappear.
 
 **S2. The policy is monotone in what it's unsure of.** Making an invocation more capable never lowers its decision
