@@ -130,14 +130,14 @@ const policy: Policy = {
   looking into repositories nested in its work tree that the analysis couldn't look for (see the filesystem below);
   `recommended` allows it. `secrets:read` reads what is likely a
   secret: the environment as a whole (`printenv`, `env` or `export -p` alone, `declare -p`, `local -p`, `set` alone,
-  `ps e` anywhere in its arguments, `ps -E`, awk's `ENVIRON` (gawk's `SYMTAB` and `PROCINFO` too, and `ARGV`, which may name any file), jq's `env`, `$ENV` and `import` (in gh's `--jq` too), yq's `env()`,
+  `ps e` anywhere in its arguments (and a dash word procps reads as BSD's, `ps -auxe`), `ps -E`, awk's `ENVIRON` (gawk's `SYMTAB` and `PROCINFO` too, and `ARGV`, which may name any file), jq's `env`, `$ENV` and `import` (in gh's `--jq` too), yq's `env()`,
   `strenv()` and `load…()`), a file that holds credentials, read, sourced, redirected, renamed (`mv`, `ln`), matched by
   a glob (`.e?v`, `~/.aws/*`, `~/*/credentials` under `dotglob` or `GLOBIGNORE`), listed by `git config --file` or at
   a git revision (`git show HEAD:.env`), but not only named (`git ls-files .env`, `git status .env`) or written (`cp
   .env.example .env`) (`.env` and its variants but templates like `.env.example`, `.envrc`,
   `.dev.vars`, SSH private keys, `*.pem`, `*.key`, `*.ppk`, `*.kdbx`, `.netrc`, `.npmrc`, `.my.cnf`, `.htpasswd`,
   `~/.aws/credentials`, any file in `~/.kube`, gcloud and Azure credentials, git's, agents', registries' and cloud
-  CLIs' credentials files, `*.tfstate`, `*.tfvars`, `/proc/*/environ`; a directory holding them read recursively; and a
+  CLIs' credentials files, `*.tfstate`, `*.tfvars`, `/proc/*/environ`, and their backups (`~`, `.bak`, `.orig`, `.old`); a directory holding them read recursively (as written, resolved or where a symlink leads; `grep -r` and `rg` with no path read the working directory), and a relative name or `.` where the working directory isn't known (`cd ~/.aws; cat credentials`); and a
   name only known at run time, from a substitution, input, a variable or an argument, unless its known end rules a
   secret out: `cat "$f"`, `cat $(…)`, `cat $name.ts` (it may split), `cat "$d/gh/hosts.yml"`, `xargs cat`,
   `find -exec cat {}`, but not `cat "$name.ts"` or a loop's file from a static glob that matches none,
@@ -147,7 +147,7 @@ const policy: Policy = {
   ending in `DIR`, `FILE` or `PATH`, or with a word `PUBLIC`, `MAX`, `MIN`, `NUM`, `COUNT`, `LIMIT` or `BUDGET`; a
   nameref; `${!x}` naming one), in a command, an assignment, a loop's words, a prompt string (`PS4`, `${x@P}`) or
   arithmetic (`$(( ))`, a subscript, an offset, `[[ X -eq 0 ]]`, an integer variable's value, and a variable whose
-  value names one), but only tested (`[ … ]` with one word, a unary test or a string comparison, `[[ ]]`, `case`; not
+  value names one), but only tested (`[ … ]` with one word, a unary test or a string comparison with a known word, `[[ ]]` and `case` but against a pattern only known at run time, which a loop can step through a secret with; not
   `test`, which leaves its last word in `$_`; not as a number and not under `set -x`), and what a tool prints of its own (`kubectl get secret -o yaml`, any kubectl command printing a Secret
   with `-o` or `-v=8` and up, `kubectl config view`, `helm get values`, `helm status -o json`, a helm dry run with
   `--reuse-values` or `=server` unless `--hide-secret`, `terraform output

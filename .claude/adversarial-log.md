@@ -1158,3 +1158,19 @@ Confirmed and fixed:
 Seen but left (ask, S1 by its letter): files the shell runs itself (`. ./env.sh`, a script with no `#!`, `BASH_ENV`) and glibc's `/bin/sh` fallback under a wrapper show `covered=false` in trace mode and would be refused in enforce mode after a person approves; trace mode reports only the first miss in a chain.
 Costs: `time` in a hook or a package script asks. A bun script is walked twice. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 83: secrets:read and secrets:print (fifth loop, differential), 2026-11-23, see commit
+The reviewer (Opus) ran agent-style commands from allowed programs in a clean Bash with a fake HOME of credentials files (`.netrc`, `.aws`, `.ssh`, `gh`, `docker`, `kube`, `.npmrc`, `.git-credentials`), a project `.env` and fake token variables, and compared what printed with the analysis. 14 new escapes cases and 2 project cases fail on 6bacfd4.
+Confirmed and fixed (each printed a fake secret under allow):
+- `cd ~/.aws; cat credentials`, `cd ~/.config/gh` (newline) `grep oauth hosts.yml`, `cd ~/.ssh; cat *`, `cd ~; grep -rn password .`, and the same after `cd -`, `popd`, `cd "$(dirname …)"`, `cd <glob>`: a `cd` that may fail leaves the working directory unknown, and a relative name wasn't judged at all. → With it unknown, a relative name's directory may be any (`secretSuffix('/' + name)`), a relative glob may start in any directory (`secretGlob(…, anywhere)`), and `.`/`..` may be HOME.
+- `cd ~/.aws && grep -r key`, `cd ~ && rg --hidden token`: no path operand, so the working directory, which wasn't a read. → `searched()`: grep when recursive, and rg always, read `.` with no path.
+- `cp -a .env backup.txt && cat backup.txt` (and `-r`, `-l`, `-s`, `-P`, `-d`): `copied()` skipped every argument among the writes, and with links kept the sources are. → Only what's written and not read.
+- `grep -r . awsdir`, `cat awsdir/*` with `awsdir` a symlink to `~/.aws` (fs given): a directory was judged as written and resolved, not where it leads, and a glob not at all. → The real path too; a glob's written directory is resolved through the fs (`globDirectory`).
+- `ps -auxe`, `ps -xe`, `ps -ue`: procps reads a dash word as BSD's when it isn't Unix's (checked: `-xe`, `-ex`, `-er`, `-eh` print the environment; `-ef`, `-eo`, `-eLf`, `-ejH` don't). → `unixFails()`.
+- `p=; for c in …; do [[ $FAKE_TOKEN == "$p$c"* ]] && p=$p$c; done; echo "$p"` (also `case $T in "$p$c"*)`, `[ "${T#"$p$c"}" != "$T" ]`): a test is quiet, but one against a value only known at run time can be stepped through a secret in a loop. → `[[ ]]` with both sides expanded, `case` with an expanded pattern, and `[` comparing two values only known at run time read the secret. `[ -n "$T" ]` and a comparison with a known word stay quiet.
+- `shopt -s dotglob; cat ~/*`, `cat sub/*` under dotglob or `GLOBIGNORE`: a bare `*` was never tested against one-part examples. → It is when wildcards match dots.
+- `cat ~/.netrc.bak`, `~/.git-credentials~`, `~/.npmrc.bak`: backups of a credentials file's name. → `~`, `.bak`, `.orig`, `.old`, `.save`, `.backup` after any of `secretNames`.
+- `jq -n '$ ENV'` (jq 1.6 reads `'$' IDENT`; unconfirmed, jq isn't installed): → `\$\s*ENV`.
+Rejected or left: a hard link in the project to a credentials file can't be seen through the FileSystem. `pnpm config get //…:_authToken` unchecked (pnpm not installed). Tokens in git's config and the project's own `.env` read recursively are round 81's decisions.
+Costs: after a `cd` that may fail, a relative name of a credentials file's (`credentials`, `config`, `hosts.yml`), `.`, and `*` ask; `grep -r` with no path asks from HOME or where the directory isn't known; `ps` with a dash word procps may read as BSD's and an `e` asks; a secret compared with a value only known at run time asks. No everyday verdict moved.
+Needs a decision: none new (round 81's two stand).

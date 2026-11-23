@@ -522,18 +522,28 @@ function quietTest(argv: Arg[]): boolean {
   if (word(words[0], /^!$/)) words = words.slice(1);
   if (words.length === 1) return true;
   if (words.length === 2) return word(words[0], /^-[a-zA-Z]$/);
-  return words.length === 3 && word(words[1], /^(=|==|!=|<|>)$/);
+  // Two values only known at run time compared show one to whoever picks the other (`[ "$T" = "$p$c" ]` in a loop).
+  return words.length === 3 && word(words[1], /^(=|==|!=|<|>)$/) && (words[0]!.kind === 'static' || words[2]!.kind === 'static');
 }
 
-/** Whether a `[[ ]]` shows what it tests: as a number (`-eq`), whose error prints it, or copied to BASH_REMATCH (`=~`). */
+/**
+ * Whether a `[[ ]]` shows what it tests: as a number (`-eq`), whose error prints it, copied to BASH_REMATCH (`=~`), or
+ * compared with what's only known at run time, which a loop can step through a secret with (`[[ $T == "$p$c"* ]]`).
+ */
 function exposesTested(node: SyntaxNode): boolean {
   let found = false;
   const visit = (item: SyntaxNode) => {
     if (item.type === 'TestBinary' && /^(-(eq|ne|lt|le|gt|ge)|=~)$/.test(item.operator)) found = true;
+    else if (item.type === 'TestBinary' && /^(==?|!=|<|>)$/.test(item.operator) && expands(item.left) && expands(item.right)) found = true;
     else if (item.type !== 'Script') forEachChild(item, visit);
   };
   visit(node);
   return found;
+}
+
+/** Whether a word holds an expansion: its value is only known at run time. */
+function expands(word: { text: string }): boolean {
+  return /[$`]/.test(word.text);
 }
 
 /** Files a redirection may name without touching the file system. */
@@ -1217,7 +1227,9 @@ class Walker {
       }
       case 'Case': {
         this.substitutions([node.word, ...node.items.flatMap((item) => item.pattern)], state, ctx);
-        this.secretsIn([node.word, ...node.items.flatMap((item) => item.pattern)], state, ctx, node, true);
+        // Matched against a pattern only known at run time, which a loop can step through a secret with, it shows it.
+        const patterns = node.items.flatMap((item) => item.pattern);
+        this.secretsIn([node.word, ...patterns], state, ctx, node, !patterns.some(expands));
         // An arm ending in ;& runs the next one too, and one ending in ;;& tests the patterns after it until one
         // matches: either way, what it changed holds there.
         const outcomes = [clone(state)];
@@ -4536,7 +4548,11 @@ class Walker {
     // Bash opens `/dev/tcp/host/port` (and udp) as a connection, not a file: a name only known at run time may be one.
     const redirected = [...call.reads, ...call.writes, ...ctx.reads, ...ctx.writes];
     if (redirected.some((arg) => socket(arg.kind === 'static' ? arg.value : arg.prefix, arg.kind === 'dynamic'))) effects.add('network');
-    const realpaths = this.files ? this.realpaths([...parsed.positionals, ...reads, ...writes], ctx, call) : undefined;
+    const globbed = [...parsed.positionals, ...reads].flatMap((arg): Arg[] => {
+      const dir = globDirectory(arg);
+      return dir === undefined ? [] : [{ kind: 'static', value: dir }];
+    });
+    const realpaths = this.files ? this.realpaths([...parsed.positionals, ...reads, ...writes, ...globbed], ctx, call) : undefined;
     if (this.readsSecrets(program, argv, parsed, [...call.reads, ...ctx.reads], call, realpaths)) effects.add('secrets:read');
     // A secret it only expands in part (`echo ${#GITHUB_TOKEN}`) it doesn't print whole, unless it reads one otherwise.
     const whole =
@@ -4662,15 +4678,23 @@ class Walker {
     if (printsEnvironment(program, argv, parsed.nested.length > 0)) return true;
     const secret = (arg: Arg, short = true) => {
       if (arg.kind === 'dynamic') {
-        if (arg.reason === 'glob') return globSecret(arg, call.dots, call.cwd, call.home);
+        if (arg.reason === 'glob') {
+          // Through a symlinked directory, where it really is (`awsdir/*`, with awsdir `~/.aws`).
+          const dir = globDirectory(arg);
+          const real = dir === undefined ? undefined : realpaths?.[resolvePath(call.cwd, dir, call.home) ?? ''];
+          if (typeof real === 'string' && arg.pattern !== undefined && secretGlob(real + arg.pattern.slice(dir!.length), call.dots))
+            return true;
+          return globSecret(arg, call.dots, call.cwd, call.home, call.cwd === undefined);
+        }
         // A name only known at run time, from a substitution, input, a variable or an argument, may be a secret's,
         // unless what's known of its end rules that out (`"$name.ts"`). A number is no file's name.
         const end = knownEnd(arg.text);
         return end !== null && secretSuffix(end);
       }
       const resolved = resolvePath(call.cwd, arg.value, call.home);
-      // A directory a tilde names that isn't placed (`~-/x`) may be any, as a name only known at run time.
-      const rest = tildeRest(arg.value);
+      // A directory a tilde names that isn't placed (`~-/x`) may be any, as a name only known at run time; and so may
+      // the one a relative name is in, where the working directory isn't known (`cd ~/.aws; cat credentials`).
+      const rest = tildeRest(arg.value) ?? (call.cwd === undefined && !/^[/~]/.test(arg.value) ? `/${arg.value}` : undefined);
       if (rest !== undefined && secretSuffix(rest)) return true;
       const real = resolved && realpaths?.[resolved];
       // `HEAD:.env`, `:.env`, and a stage of the index, `:0:.env`.
@@ -4711,15 +4735,20 @@ class Walker {
       // What `git add` names is in the index after it, where `git diff --cached` prints it, ignored or not.
       return [...parsed.reads, ...(takes || command === 'add' ? parsed.positionals : [])].some((arg) => secret(arg, false));
     }
-    // cp reads its sources, not where it copies them to (`cp .env.example .env`).
-    const copied = (arg: Arg) =>
-      program === 'cp' && arg.kind === 'static' && parsed.writes.some((write) => write.kind === 'static' && write.value === arg.value);
-    // A directory that holds credentials (`~/.ssh`, `~/.config`) is read whole by a program that reads it recursively.
-    const directory = (arg: Arg) =>
-      arg.kind === 'static' &&
-      [arg.value, resolvePath(call.cwd, arg.value, call.home)].some(
-        (path) => path !== undefined && (secretDirectory(path) || holdsHome(path, call.cwd, call.home)),
+    // cp reads its sources, not where it copies them to (`cp .env.example .env`), even where it writes them too (`-a`).
+    const same = (arg: Arg) => (other: Arg) => other.kind === 'static' && arg.kind === 'static' && other.value === arg.value;
+    const copied = (arg: Arg) => program === 'cp' && parsed.writes.some(same(arg)) && !parsed.reads.some(same(arg));
+    // A directory that holds credentials (`~/.ssh`, `~/.config`) is read whole by a program that reads it recursively:
+    // as written, resolved or where it really is. Where the working directory isn't known, `.` may be HOME.
+    const directory = (arg: Arg) => {
+      if (arg.kind !== 'static') return false;
+      if (call.cwd === undefined && /^\.{1,2}(\/\.{0,2})*\/?$/.test(arg.value)) return true;
+      const resolved = resolvePath(call.cwd, arg.value, call.home);
+      const real = resolved && realpaths?.[resolved];
+      return [arg.value, resolved, real].some(
+        (path) => typeof path === 'string' && (secretDirectory(path) || holdsHome(path, call.cwd, call.home)),
       );
+    };
     // binutils reads `@file` for more arguments, and prints a word of it that names no file.
     const responses = program === 'strings' ? parsed.positionals.flatMap((arg) => responseFile(arg)) : [];
     return [...parsed.reads, ...parsed.positionals, ...config, ...responses].some(
@@ -6144,7 +6173,19 @@ function npmrcEntries(text: string): [string, string][] {
   return entries;
 }
 
-function globSecret(arg: Extract<Arg, { kind: 'dynamic' }>, dots: boolean | undefined, cwd?: string, home?: string): boolean {
+/** The directory a glob with a known pattern matches in, when it's written out before any wildcard (`d/sub` of `d/sub/*`). */
+function globDirectory(arg: Arg): string | undefined {
+  if (arg.kind !== 'dynamic' || arg.reason !== 'glob' || arg.pattern === undefined) return undefined;
+  return /^([^*?[\\]+)\/[^/]*[*?[]/.exec(arg.pattern)?.[1];
+}
+
+function globSecret(
+  arg: Extract<Arg, { kind: 'dynamic' }>,
+  dots: boolean | undefined,
+  cwd?: string,
+  home?: string,
+  anywhere = false,
+): boolean {
   const patterns = arg.pattern === undefined ? [arg.text] : [arg.pattern, ...arg.pattern.split(/[ \t\n]+/)];
   // A directory a tilde names that isn't placed (`~-`, `~1`) may be any: what follows its last wildcard is all that's known.
   const unplaced = patterns.map(tildeRest).find((rest) => rest !== undefined);
@@ -6152,6 +6193,8 @@ function globSecret(arg: Extract<Arg, { kind: 'dynamic' }>, dots: boolean | unde
   // Of what comes after the part only known at run time, what follows its last wildcard is all that is certain.
   if (arg.pattern === undefined && secretSuffix((knownEnd(arg.text) ?? '').replace(/^.*[*?[\]]/s, ''))) return true;
   return patterns.some((glob) =>
-    [glob, cwd === undefined ? undefined : resolvePath(cwd, glob, home)].some((path) => path !== undefined && secretGlob(path, dots)),
+    [glob, cwd === undefined ? undefined : resolvePath(cwd, glob, home)].some(
+      (path) => path !== undefined && secretGlob(path, dots, anywhere && !/^[/~]/.test(path)),
+    ),
   );
 }

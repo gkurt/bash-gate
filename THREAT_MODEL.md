@@ -171,7 +171,8 @@ execs kill the process, and so does any x32 system call.
   unless the end of its name that is known rules that out (an unquoted expansion may split, so nothing of its end is
   known, and a known end may be a credentials file's with any directory above it); a loop's file from a static glob
   that matches none of them isn't. A directory that holds one of them (`~/.ssh`, `~/.config`) is a secret read too, for a program that
-  may read it recursively. `secrets:print` trusts that the programs a spec marks `copies` print what they read unchanged, and
+  may read it recursively, where a symlink leads too; and where the working directory isn't known, a relative name may
+  be in any directory, and `.` may be HOME. `secrets:print` trusts that the programs a spec marks `copies` print what they read unchanged, and
   that output redirected to a file, piped into a program that doesn't copy it, or captured by a substitution doesn't
   reach the script's output. `grep` prints the lines it matches whole, unless it only tests, counts or names files
   (`-q`, `-c`, `-l`); `sed`, `awk` and `jq` print a secret when their script may pass a line or value through unchanged

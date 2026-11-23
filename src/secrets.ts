@@ -11,7 +11,7 @@ import type { Arg } from './types.ts';
  * state and variables, and tools' credentials files.
  */
 const secretNames =
-  /^(\.env(\..+|~)?|\.envrc|\.dev\.vars|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|.+\.(pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx|tfstate|tfstate\.backup|tfvars|tfvars\.json)|\.netrc|_netrc|\.pgpass|\.my\.cnf|\.htpasswd|\.git-credentials|\.npmrc|\.pypirc|\.dockercfg|\.vault-token|\.terraformrc|terraform\.rc|credentials\.tfrc\.json|secring\.gpg|\.s3cfg|\.boto|\.yarnrc\.yml|credentials\.json|secrets?\.(ya?ml|json)|\.(bash|zsh)_history)$/s;
+  /^(\.env(\..+|~)?|\.envrc|\.dev\.vars|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|.+\.(pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx|tfstate|tfstate\.backup|tfvars|tfvars\.json)|\.netrc|_netrc|\.pgpass|\.my\.cnf|\.htpasswd|\.git-credentials|\.npmrc|\.pypirc|\.dockercfg|\.vault-token|\.terraformrc|terraform\.rc|credentials\.tfrc\.json|secring\.gpg|\.s3cfg|\.boto|\.yarnrc\.yml|credentials\.json|secrets?\.(ya?ml|json)|\.(bash|zsh)_history)(~|\.(bak|orig|old|save|backup))?$/s;
 
 /** `.env` files that hold no secret: templates (names and placeholders), and source files named after them. */
 const notSecret = /^\.env(\.[^.]+)*?\.((example|sample|template|dist|defaults)|(d\.)?[cm]?[jt]sx?|py|rb|go|rs)$/;
@@ -123,10 +123,10 @@ export function secretFile(path: string, short = true): boolean {
 /**
  * Whether a glob, as written, may match a file that holds secrets: filled in with the least and the most its
  * wildcards may stand for, or matching one of `examples` (`.e?v`, `~/.aws/*`). A last part with no text of its own
- * (`*`) is only tested against paths, as it matches every file. `dots`: a wildcard may match a leading dot (`dotglob`,
- * `GLOBIGNORE`).
+ * (`*`) is only tested against paths, as it matches every file, unless a wildcard may match a leading dot (`dots`:
+ * `dotglob`, `GLOBIGNORE`). `anywhere`: the directory it starts in may be any.
  */
-export function secretGlob(glob: string, dots = false): boolean {
+export function secretGlob(glob: string, dots = false, anywhere = false): boolean {
   const lower = loosened(glob.replace(/["']/g, '')).toLowerCase();
   // `**` under `globstar` reaches every file below where it starts: a directory that holds secrets is read whole.
   const parts = lower.split('/');
@@ -141,7 +141,13 @@ export function secretGlob(glob: string, dots = false): boolean {
   const named = parts.filter(Boolean);
   const own = /[^*?[\]]/.test(named.at(-1) ?? '');
   return examples.some((example) => {
-    if (named.length < example.length || (example.length === 1 && !own)) return false;
+    if (example.length === 1 && !own && !dots) return false;
+    // Where it starts may be any directory (`anywhere`): its parts are the end of an example's.
+    if (named.length < example.length) {
+      if (!anywhere) return false;
+      const end = example.slice(-named.length);
+      return end.every((part, i) => part === '*' || globPart(named[i]!, dots).test(part));
+    }
     const tail = named.slice(-example.length);
     return example.every((part, i) => part === '*' || globPart(tail[i]!, dots).test(part));
   });
@@ -350,7 +356,7 @@ export function printsEnvironment(program: string | null, argv: Arg[], runs: boo
 
 /** Whether a jq filter reads the environment (`env`, `$ENV`) or a file as data (`import "f" as $x`); `{env: …}` is a key. */
 export function jqReadsEnvironment(filter: string): boolean {
-  return /\$ENV\b|(^|[^\w$.])env\b(?!\s*:)|\b(import|include)\b/.test(filter);
+  return /\$\s*ENV\b|(^|[^\w$.])env\b(?!\s*:)|\b(import|include)\b/.test(filter);
 }
 
 /**
@@ -365,12 +371,25 @@ function psEnvironment(args: Arg[]): boolean {
     if (value.startsWith('--')) {
       if (/^--(format|sort|pid|ppid|quick-pid|user|User|group|Group|tty|sid|cols|columns|lines|rows|width)$/.test(value)) i++;
     } else if (value.startsWith('-')) {
-      if (value.includes('E')) return true;
+      if (value.includes('E') || (value.includes('e') && unixFails(value.slice(1)))) return true;
       if (/[CGgOopqstUu]$/.test(value)) i++;
     } else if (/^[a-zA-Z]+$/.test(value)) {
       if (value.includes('e')) return true;
       if (/[OoptUk]$/.test(value)) i++;
     }
+  }
+  return false;
+}
+
+/**
+ * Whether procps may read a dash word's letters as BSD options, as it does when they aren't Unix ones (`-xe`), or an
+ * option's attached value may not be one it takes (`-ue`, `-auxe`): its `e` then shows the environment.
+ */
+function unixFails(letters: string): boolean {
+  for (let i = 0; i < letters.length; i++) {
+    const letter = letters[i]!;
+    if ('AacdeFfHjLlMmNPTVwyZ'.includes(letter)) continue;
+    return !'CDGgOopqstUu'.includes(letter) || i < letters.length - 1;
   }
   return false;
 }

@@ -761,6 +761,24 @@ function reader(...options: (string | OptionSpec)[]): CommandSpec {
   return { abbreviations: true, positionals: 'read', effects: ['fs:read'], options: opts(...options) };
 }
 
+/**
+ * grep and rg search the working directory for no path given: grep when recursive, rg always (its input, when that's a
+ * pipe or a file, in its place). The first word is the pattern unless `-e` or `-f` gives one, or `--files` lists.
+ */
+function searched(always: boolean): (parsed: Parsed) => void {
+  return (parsed) => {
+    const recursive = ['--recursive', '--dereference-recursive'].some((name) => parsed.options[name]);
+    if (!always && !recursive) return;
+    const given = ['--regexp', '--file'].some((name) => parsed.options[name]) || (always && !!parsed.options['--files']);
+    if (parsed.positionals.length > (given ? 0 : 1) || parsed.positionals.some((arg) => arg.kind === 'dynamic')) return;
+    parsed.reads.push({ kind: 'static', value: '.' });
+  };
+}
+
+function searcher(always: boolean, spec: CommandSpec): CommandSpec {
+  return { ...spec, finish: searched(always) };
+}
+
 /** Writes or deletes its positionals. */
 function writer(effect: Effect, ...options: (string | OptionSpec)[]): CommandSpec {
   return { abbreviations: true, positionals: effect === 'fs:delete' ? 'delete' : 'write', effects: [effect], options: opts(...options) };
@@ -6479,38 +6497,41 @@ const programs: Record<string, CommandSpec> = {
     ...reader('-n= --lines=', '-c= --bytes=', '-f --follow=?', '-F', '-q --quiet', '-v --verbose', '-z --zero-terminated'),
     copies: true,
   },
-  'grep|egrep|fgrep': reader(
-    '-e= --regexp=',
-    o('-f= --file=', { role: 'read' }),
-    '-m= --max-count=',
-    '-A= --after-context=',
-    '-B= --before-context=',
-    '-C= --context=',
-    '--include=',
-    '--exclude=',
-    '--exclude-dir=',
-    '--color=?',
-    '--colour=?',
-    '-r --recursive',
-    '-R --dereference-recursive',
-    '-i --ignore-case',
-    '-v --invert-match',
-    '-n --line-number',
-    '-l --files-with-matches',
-    '-L --files-without-match',
-    '-c --count',
-    '-o --only-matching',
-    '-q --quiet --silent',
-    '-s --no-messages',
-    '-E --extended-regexp',
-    '-F --fixed-strings',
-    '-P --perl-regexp',
-    '-w --word-regexp',
-    '-x --line-regexp',
-    '-H --with-filename',
-    '-h --no-filename',
-    '-z --null-data',
-    '-a --text',
+  'grep|egrep|fgrep': searcher(
+    false,
+    reader(
+      '-e= --regexp=',
+      o('-f= --file=', { role: 'read' }),
+      '-m= --max-count=',
+      '-A= --after-context=',
+      '-B= --before-context=',
+      '-C= --context=',
+      '--include=',
+      '--exclude=',
+      '--exclude-dir=',
+      '--color=?',
+      '--colour=?',
+      '-r --recursive',
+      '-R --dereference-recursive',
+      '-i --ignore-case',
+      '-v --invert-match',
+      '-n --line-number',
+      '-l --files-with-matches',
+      '-L --files-without-match',
+      '-c --count',
+      '-o --only-matching',
+      '-q --quiet --silent',
+      '-s --no-messages',
+      '-E --extended-regexp',
+      '-F --fixed-strings',
+      '-P --perl-regexp',
+      '-w --word-regexp',
+      '-x --line-regexp',
+      '-H --with-filename',
+      '-h --no-filename',
+      '-z --null-data',
+      '-a --text',
+    ),
   ),
   rg: {
     ...reader(
@@ -6550,6 +6571,7 @@ const programs: Record<string, CommandSpec> = {
       '-z --search-zip',
     ),
     abbreviations: false,
+    finish: searched(true),
   },
   sort: {
     copies: true,
