@@ -275,6 +275,13 @@ const cases: [source: string, decision: Decision, what: string][] = [
     'deny',
     'code run later, walked again where only a read-only variable differs',
   ],
+  [
+    "shopt -s expand_aliases\nalias e=$'#c\\n '\nalias r='rm -rf /'\n<<D e r\nD",
+    'ask',
+    'a here-document opened before an alias whose text ends a line, where Bash reads its body and goes on',
+  ],
+  ['echo "${u:-$$"""$"("rm -rf /)"}"', 'deny', 'the same after $$, the PID, which no $"…" starts in'],
+  ['echo "${u:-"$"\\\n("rm -rf /)"}"', 'ask', 'a quoted $ in an expansion, joined to ( across a line'],
   ['cat <(sort y)\\\n.env', 'ask', 'a process substitution joined to the next line, one word to Bash'],
   ['echo <(sort y)\\\nx', 'ask', 'the same, read as a word the parser cut'],
   [
@@ -292,6 +299,7 @@ const cases: [source: string, decision: Decision, what: string][] = [
   // Secrets read where the analysis lost the working directory, or by a path it didn't count.
   ['cd ~/.aws; cat credentials', 'ask', 'a relative name where the cd may have failed: the directory may be any'],
   ['cd ~/.aws; cat *', 'ask', 'a glob there, which matches credentials'],
+  ["cd x; x=' *'; cat $x", 'ask', 'a known glob that splits into an empty word, there'],
   ['cd ~; grep -rn password .', 'ask', '. there, which may be HOME'],
   ['cd ~/.aws && grep -r key', 'ask', 'grep -r with no path searches the working directory'],
   ['cd ~ && rg --hidden token', 'ask', 'rg with no path, the same'],

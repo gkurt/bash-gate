@@ -1195,3 +1195,38 @@ Confirmed and fixed:
 Rejected or left: `X=ls; X=RM declare -xl X` leaves `rm` (the kept value is lowered), where the analysis keeps `RM` (ask, not deny). `assignedTilde` has the same subscript pattern; no way found to use it. Locale effects (`$"…"`, Turkish case mapping) not tried.
 Costs: a `declare` of a list with an expansion in it is walked. No everyday verdict moved.
 Needs a decision: none.
+
+## Differential run H: the generated tests and sweeps at nightly counts on the loop's code, 2026-11-23, see commit
+Four runs of the generated tests at the nightly counts (`MUTATION_RUNS=8000`), the three sweeps at 30000/50000/10000 twice, and the trace test as root, on fresh seeds. 4 new escapes cases; each fails on fe48c58.
+Confirmed and fixed:
+- A crash, not a mismatch: `cd x; x=' *'; cat $x` threw `undefined is not an object (evaluating 'glob.length')`. Round 83's `anywhere` branch of `secretGlob` indexed parts of an empty glob (`globSecret` splits a known pattern at blanks, which leaves `''`). Introduced in this loop and never shipped. → An empty glob matches no example's end.
+- `echo $"${u:-"$"\⏎("ls l)"}"` ran `ls l`: the analysis already reads `"$"(` inside a double-quoted `${…}` as `$(`, but not across a line continuation. → A `$`, quotes and a line continuation in a `${…}` is a `parse-error` finding, as a bare `$\⏎` is.
+- `"${u:-$$"""$"("cat m)"}"` ran `cat m`: removing the inner quotes read the second `$` of `$$` as starting `$"…"`. Bash reads `$$` (the PID) first (checked: `2049721RAN`). → `$$` is one token there. `echo "${u:-$$"""$"("rm -rf /)"}"` is now deny.
+- Seed 1419245405: alias `e` = `#env⏎ ` used after `<<"D"D` on the same line ran `ls -a y` unpredicted. At the first line break in an alias's text Bash reads the pending here-document's body, then goes on with the alias. `readAlias` failed closed only for a here-document among the command's own words. → One opened earlier on the line, or before the command's name, counts (`unknown-alias`).
+After these: the last nightly-count run passed in full, as did the sweeps (0 mismatches, 0 uncovered) and the trace test as root. Replaying the first seed with its path reports fast-check's "wrong path" (shrinking goes otherwise now); the seed alone passes, and so does the second.
+Costs: an alias whose text holds a line break, used on a line with a `<<` before it, asks. No everyday verdict moved.
+
+## Summary: rounds 76–85 and differential runs F–H (fifth loop), 2026-11-23
+Ten review rounds with Opus reviewers (two at a time on a frozen WSL copy, with a static probe and a traced run) and differential runs of the generated tests and sweeps at the nightly counts. The loop stopped at 12 entries, the guide's limit. Every completed round confirmed at least one finding. Commits on main, none pushed:
+- 76 words (names' known ends), 77 shell state (later code, arithmetic on Bash's own variables): 56d21df
+- G time after a pipe in alias text, a word cut at a line continuation, the alias sweep failing only on what ran: c4ffd1c
+- 78 dispatch and wrappers: stopped by safeguards, no commit
+- 79 files and project code (npm, pnpm and bun config, backups, ln): 4e335fa
+- 80 wrapper specs against their programs (env's options end at an assignment): 87e5959
+- 81 policy and recommended (program names in another case or with .exe, ~/Library and ~/AppData): 5cb1ff3
+- 82 trace and cover (bun's scripts as Bash, dash's time, git's tar command, the tracer's -c): 6bacfd4
+- 83 secrets read (a lost working directory, implicit paths, links, ps, tests stepped through): 7889f93
+- 84 the gh spec (env in a jq slice): 98d6fd6
+- 85 shell state (declare's temporary values, quoted array lists, nested subscripts): fe48c58
+- H the generated tests at nightly counts (a crash this loop introduced, quoted `$` forms, here-documents and alias text): this commit
+No line in `test/everyday.test.ts` moved.
+Process notes:
+- Round 78's brief (wrappers' options, programs run by a name in a variable, options that take code) was stopped by a safeguard. Round 80 covered the same area as a differential comparison against each program's `--help` and finished.
+- Briefs framed as a differential check against the real program (round 80's `--help`, round 82's tracer, round 83's fake secrets, round 84's gh dump) gave findings with evidence and few unconfirmed claims.
+- Run H found a crash introduced in round 83: the high-count runs are worth repeating after a loop's changes, not only before.
+- I ran `git stash` / `git stash pop` once to compare a verdict against HEAD; nothing was lost. Comparisons after that read the committed file with `git show` instead.
+Open "Needs a decision" items:
+- Tokens kept in git's config printed by `git config --list`, `git remote -v` and the like (round 81, open since round 61).
+- The project's own `.env` printed by `grep -r x .` and `git grep --no-index` (round 81).
+- pnpm 11 installing before `pnpm test`/`run` when dependencies aren't installed, and fetching the pnpm a `packageManager` field names (round 79, open since round 62).
+- `git checkout`/`git merge` bringing in `.claude/settings.json` or `.mcp.json`; `fetch.prune`, a mirror or a forcing refspec in the repository's own config (deny reached only as ask).

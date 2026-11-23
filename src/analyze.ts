@@ -1509,8 +1509,9 @@ class Walker {
         const expansion = /\$[({\w]|`/g;
         for (const part of node.parts ?? []) {
           if (part.type !== 'ParameterExpansion') continue;
-          // A backslash in them escapes only what it escapes in double quotes; before anything else it's gone too.
-          const bare = part.text.replaceAll(/\\[\s\S]|\$?"((?:\\[\s\S]|[^"\\])*)"/g, (m, inner?: string) =>
+          // A backslash in them escapes only what it escapes in double quotes; before anything else it's gone too. `$$`
+          // is the shell's PID, so a `"` after it starts no `$"…"`.
+          const bare = part.text.replaceAll(/\\[\s\S]|\$\$|\$?"((?:\\[\s\S]|[^"\\])*)"/g, (m, inner?: string) =>
             inner === undefined ? m : inner.replaceAll(/\\([^$`"\\\n])/g, '$1'),
           );
           if ((bare.match(expansion)?.length ?? 0) > (part.text.match(expansion)?.length ?? 0))
@@ -1536,7 +1537,11 @@ class Walker {
         const where = this.span(ctx, node.pos, node.end);
         this.finding(ctx, 'parse-error', 'A word with quotes or expansions the parser read as plain text', where);
       }
-      if ((node.type === 'Literal' || (node.type === 'Word' && !node.parts)) && /\$\\\n/.test(node.text)) {
+      // In a `${…}` too, past quotes: `"${u:-"$"\`, a newline and `(ls)"}"` runs `ls`.
+      if (
+        ((node.type === 'Literal' || (node.type === 'Word' && !node.parts)) && /\$\\\n/.test(node.text)) ||
+        (node.type === 'ParameterExpansion' && /\$["']*\\\n/.test(node.text))
+      ) {
         const where = this.span(ctx, node.pos, node.end);
         this.finding(ctx, 'parse-error', 'A `$` before a line continuation, which Bash joins to what follows', where);
       }
@@ -2249,7 +2254,10 @@ class Walker {
     let reservable = command.prefix.length === 0;
     let piped = reservable && /(^|[^|])\|&?\s*$/.test(ctx.source.slice(0, command.pos));
     let timed = false;
-    let heredoc = false;
+    // A here-document opened earlier on the line, or before the command's name, is read at the first line break in an
+    // alias's text, which Bash then goes on reading.
+    const lineStart = ctx.source.lastIndexOf('\n', command.name!.pos - 1) + 1;
+    let heredoc = /<<(?!<)/.test(ctx.source.slice(lineStart, command.name!.pos));
     const failed = (why: string) => {
       this.finding(
         ctx,

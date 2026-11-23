@@ -144,7 +144,7 @@ export function secretGlob(glob: string, dots = false, anywhere = false): boolea
     if (example.length === 1 && !own && !dots) return false;
     // Where it starts may be any directory (`anywhere`): its parts are the end of an example's.
     if (named.length < example.length) {
-      if (!anywhere) return false;
+      if (!anywhere || named.length === 0) return false;
       const end = example.slice(-named.length);
       return end.every((part, i) => part === '*' || globPart(named[i]!, dots).test(part));
     }
