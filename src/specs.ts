@@ -449,6 +449,11 @@ function loadsFrom(parsed: Parsed, args: (Arg | true)[]): void {
 }
 
 const given = (parsed: Parsed, ...names: string[]) => names.some((name) => parsed.options[name] !== undefined);
+/**
+ * Whether an option the spec doesn't know may take the next word as its value (git's `--trailer -m x` takes `-m`). A
+ * `--no-` negation takes none.
+ */
+export const mayTake = (parsed: Parsed) => parsed.unknownOptions.some((name) => !name.startsWith('--no-'));
 /** Whether an option the spec doesn't know takes a message back, as git's `--no-<option>` does and any abbreviation of it. */
 const negates = (parsed: Parsed) =>
   parsed.unknownOptions.some(
@@ -905,7 +910,8 @@ export function gitPrintsConfig(parsed: Parsed): 'all' | 'some' | undefined {
     return word !== undefined && !configSubcommands.has(word) && parsed.positionals.length === 1 ? 'some' : undefined;
   }
   if (command === 'remote') return (verb === undefined && has('--verbose')) || verb === 'get-url' || verb === 'show' ? 'some' : undefined;
-  if (command === 'ls-remote') return has('--get-url') ? 'some' : undefined;
+  // With no remote named, ls-remote prints the URL it reads from (`From <url>`).
+  if (command === 'ls-remote') return has('--get-url') || parsed.positionals.length === 0 ? 'some' : undefined;
   const unknown = parsed.unknownSubcommand;
   if (command === 'var' || (unknown?.kind === 'static' && unknown.value === 'var')) {
     return parsed.unknownOptions.includes('-l') || parsed.maybeOptions || parsed.positionals.some((arg) => arg.kind === 'dynamic')
@@ -913,6 +919,18 @@ export function gitPrintsConfig(parsed: Parsed): 'all' | 'some' | undefined {
       : undefined;
   }
   return undefined;
+}
+
+/** Whether a config entry, `key=value` or a key alone, turns `tag.gpgSign` on. */
+export function signsTags(entry: string): boolean {
+  const match = /^tag\.gpgsign(?:=(.*))?$/is.exec(entry);
+  return match !== null && !/^(false|no|off|0)?$/i.test(match[1] ?? 'true');
+}
+
+/** Whether `git tag` creates a tag with no message given, which opens the editor when it's annotated or signed. */
+export function tagWithoutMessage(parsed: Parsed): boolean {
+  const lists = ['--list', '--delete', '--verify', '-n', '--contains', '--no-contains', '--merged', '--no-merged', '--points-at'];
+  return parsed.positionals.length > 0 && !lists.some((name) => parsed.options[name]) && !given(parsed, '--message', '--file');
 }
 
 /** `git reflog expire`, `delete` and `drop` remove entries: a stash is one. */
@@ -1186,12 +1204,31 @@ const git: CommandSpec = {
         // `-uno` is no `-n`.
         '-u=? --untracked-files=?',
         o('--pathspec-from-file=', { role: 'read' }),
+        '--trailer=',
+        '--reset-author',
+        '--cleanup=',
+        '--status',
+        '-i --include',
+        '-U= --unified=',
+        '--inter-hunk-context=',
+        '-o --only',
+        '--dry-run',
+        '--short',
+        '--branch',
+        '--ahead-behind',
+        '--porcelain',
+        '--long',
+        '-z --null',
+        '--no-post-rewrite',
+        '--post-rewrite',
+        '--pathspec-file-nul',
       ),
       finish(parsed) {
         // Without a message, it opens the editor: one given and then taken back (`-m x --no-message`) is none.
         const fixup = staticValue(parsed.options['--fixup']?.filter((value) => value !== true).at(-1));
         const message =
           !negates(parsed) &&
+          !mayTake(parsed) &&
           (given(parsed, '--message', '--file', '--reuse-message', '--no-edit') ||
             (fixup !== undefined && !/^(amend|reword):/.test(fixup)));
         if (!message) for (const effect of editor) parsed.effects.add(effect);
@@ -1438,12 +1475,29 @@ const git: CommandSpec = {
         o('-e --edit', { effects: editor }),
         '-l --list',
         '--trailer=',
+        '-n=?',
+        '-v --verify',
+        '--cleanup=',
+        '--create-reflog',
+        '--column=?',
+        '--contains=',
+        '--no-contains=',
+        '--merged=',
+        '--no-merged=',
+        '--omit-empty',
+        '--sort=',
+        '--points-at=',
+        '--format=',
+        '--color=?',
+        '-i --ignore-case',
       ),
       // An annotated tag without a message opens the editor.
       finish(parsed) {
+        // `tag.gpgSign` makes every tag it creates a signed one: `-c` here, or the repository's (`signsTags`).
+        const signs = parsed.configs.some((config) => config.kind === 'dynamic' || signsTags(config.value));
         const annotated = given(parsed, '--annotate', '--sign', '--local-user', '--trailer');
-        if ((annotated && !given(parsed, '--message', '--file')) || negates(parsed))
-          for (const effect of editor) parsed.effects.add(effect);
+        const unsaid = (annotated && !given(parsed, '--message', '--file')) || (signs && tagWithoutMessage(parsed));
+        if (unsaid || negates(parsed) || mayTake(parsed)) for (const effect of editor) parsed.effects.add(effect);
       },
     },
     merge: {
@@ -1457,14 +1511,37 @@ const git: CommandSpec = {
         o('--continue', { effects: editor }),
         o('-e --edit', { effects: editor }),
         '--no-edit',
-        '-m=',
+        '-m= --message=',
         '-s= --strategy=',
         '-X= --strategy-option=',
         '--no-verify',
         '--verify --no-no-verify',
         '--allow-unrelated-histories',
+        '-n',
+        '--stat --summary',
+        '--compact-summary',
+        '--log=?',
+        '--commit',
+        '--cleanup=',
+        '--ff',
+        '--rerere-autoupdate',
+        '--verify-signatures',
+        o('-F= --file=', { role: 'read' }),
+        '--into-name=',
+        '-v --verbose',
+        '-q --quiet',
+        '--quit',
+        '--progress',
+        '-S=? --gpg-sign=?',
+        '--autostash',
+        '--overwrite-ignore',
+        '--signoff',
       ),
-      finish: finishStrategy,
+      finish(parsed) {
+        finishStrategy(parsed);
+        // An option the spec doesn't know may take the next word, `-m` or `--no-edit`, as its value.
+        if (mayTake(parsed)) for (const effect of editor) parsed.effects.add(effect);
+      },
     },
     rebase: {
       abbreviations: true,
@@ -1502,9 +1579,19 @@ const git: CommandSpec = {
         '--skip',
         '--quit',
         '-x',
-        '-s= --strategy=',
+        // `-s` is `--signoff` here: the strategy has no short name.
+        '--strategy=',
         '-X= --strategy-option=',
         '-S=? --gpg-sign=?',
+        '-s --signoff',
+        '--cleanup=',
+        '--commit',
+        '--rerere-autoupdate',
+        '--ff',
+        '--allow-empty',
+        '--allow-empty-message',
+        '--keep-redundant-commits',
+        '--empty=',
       ),
       finish: finishStrategy,
     }),

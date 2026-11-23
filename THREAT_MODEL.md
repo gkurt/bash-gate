@@ -91,8 +91,9 @@ Out of scope:
   hand to `sh` (`watch`, `git rebase -x`): as Bash in POSIX mode, with a finding for Bash's own syntax, which dash
   reads otherwise (`&>`, `((`, `$'…'`, `[[`, brace expansion) and for builtins dash doesn't have (`declare`, `shopt`,
   `source`), which it skips. The repository's config also gives `git push` what it keeps of a remote (a mirror, a
-  `+` or `:` push refspec) and `git fetch` and `pull` what prunes or forces local branches (`fetch.prune` or
-  `remote.<name>.prune` with a refspec into them, a `+` refspec into them), as if they were on the command line. The
+  `+` or `:` push refspec) and `git fetch` and `pull` what prunes or forces local branches (`fetch.prune`,
+  `remote.<name>.prune` or `--prune` with a refspec into them, a `+` refspec into them, for each remote `--multiple`
+  names), as if they were on the command line, and its `tag.gpgSign` makes a tag with no message open the editor. The
   user's and the system's git config are read only for credentials, by a command that prints config (below), never
   for what they run, nor husky's
   user files (`~/.config/husky/init.sh`, `~/.huskyrc`). Hooks husky wrote are followed to the project's own hook in

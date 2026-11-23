@@ -33,7 +33,7 @@ import {
   secretSuffix,
   secretVariable,
 } from './secrets.ts';
-import { gitConfig, gitPrintsConfig, specFor } from './specs.ts';
+import { gitConfig, gitPrintsConfig, mayTake, signsTags, specFor, tagWithoutMessage } from './specs.ts';
 import type { Analysis, Arg, Effect, FindingKind, Invocation } from './types.ts';
 import {
   bracesDisagree,
@@ -4003,6 +4003,16 @@ class Walker {
         }
       }
       if (call.recorded) for (const name of remoteConfigOptions(entries, parsed)) (call.recorded.options[name] ??= []).push(true);
+      // The repository's `tag.gpgSign` makes a tag with no message open the editor.
+      const signed = entries.some((entry) => signsTags(`${entry.key}=${entry.value}`));
+      if (
+        call.recorded &&
+        signed &&
+        parsed.subcommands[0] === 'tag' &&
+        tagWithoutMessage(parsed) &&
+        !call.recorded.effects.includes('exec:arbitrary')
+      )
+        call.recorded.effects.push('exec:arbitrary');
       const hooksPaths = entries.filter((entry) => entry.key.toLowerCase() === 'core.hookspath');
       for (const entry of entries) {
         if (hooksPaths.includes(entry) || !gitConfig(entry.key, entry.value)) continue;
@@ -4032,7 +4042,9 @@ class Walker {
       if (writesTree && tree !== undefined && workTree === undefined) this.wroteAnything();
       else if (writesTree) this.wroteTree(workTree ?? root, inside);
       for (const name of hooks) {
-        if (flag(parsed, '--no-verify') && !parsed.options['--verify'] && ['pre-commit', 'commit-msg', 'pre-push'].includes(name)) continue;
+        // Unless an option the spec doesn't know may have taken `--no-verify` as its value.
+        const skips = flag(parsed, '--no-verify') && !parsed.options['--verify'] && !mayTake(parsed);
+        if (skips && ['pre-commit', 'commit-msg', 'pre-push'].includes(name)) continue;
         const path = `${directory}/${name}`;
         if (walked.has(path)) continue;
         walked.add(path);
@@ -5375,18 +5387,21 @@ function remoteConfigOptions(entries: readonly { key: string; value: string }[],
   const command = parsed.subcommands[0];
   if (command !== 'push' && command !== 'fetch' && command !== 'pull') return [];
   const truthy = (value: string) => !/^(false|no|off|0)?$/i.test(value);
-  const first = parsed.positionals[0];
-  const remote = first?.kind === 'static' ? first.value.toLowerCase() : undefined;
   const remotes = new Set(entries.flatMap((entry) => /^remote\.(.+)\.[^.]+$/.exec(entry.key)?.[1] ?? []));
-  const named = remote !== undefined && remotes.has(remote);
+  // The remotes it goes to (every word with `--multiple`), when the config has each; else any.
+  const multiple = parsed.options['--multiple'] !== undefined;
+  const words = multiple ? parsed.positionals : parsed.positionals.slice(0, 1);
+  const named = words.map((arg) => (arg.kind === 'static' ? arg.value.toLowerCase() : undefined));
+  const known = named.length > 0 && named.every((name) => name !== undefined && remotes.has(name));
   const options: string[] = [];
-  const refspecs = parsed.positionals.slice(1).flatMap((arg) => (arg.kind === 'static' ? [arg.value] : []));
-  let prune = false;
+  const refspecs = multiple ? [] : parsed.positionals.slice(1).flatMap((arg) => (arg.kind === 'static' ? [arg.value] : []));
+  // `--prune` on the command line prunes by the config's refspecs too.
+  let prune = parsed.options['--prune'] !== undefined;
   for (const { key, value } of entries) {
     if (key === 'fetch.prune') prune ||= truthy(value);
     if (key === 'fetch.prunetags' && truthy(value)) options.push('--prune-tags');
     const own = /^remote\.(.+)\.([^.]+)$/.exec(key);
-    if (!own || (named && own[1] !== remote)) continue;
+    if (!own || (known && !named.includes(own[1]))) continue;
     const name = own[2]!;
     if (command === 'push') {
       if (name === 'mirror' && truthy(value)) options.push('--mirror');
