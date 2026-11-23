@@ -277,13 +277,15 @@ function judge(analysis: Analysis, via: string[], argv: string[], at?: Where & {
 }
 
 /**
- * The shell code a wrapper invocation was given: `--command` (`flock -c`, `script -c`), the word after `-c` in
+ * The shell code a wrapper invocation was given: `--command` (`flock -c`, `script -c`), the word after a `-c` right after FILE in
  * `flock FILE -c CODE`, or `watch`'s command words joined. A word only known at run time stands for any code.
  */
 function codeGiven(invocation: Invocation): Arg[] {
   const options = (invocation.options['--command'] ?? []).filter((value) => value !== true);
-  const after = invocation.argv.findIndex((arg, i) => i > 0 && arg.kind === 'static' && (arg.value === '-c' || arg.value === '--command'));
-  const following = after === -1 ? undefined : invocation.argv[after + 1];
+  // Right after FILE only: a `-c` further on is the command's own (`flock f grep -c x`).
+  const file = invocation.positionals[0] === undefined ? -1 : invocation.argv.indexOf(invocation.positionals[0]);
+  const flag = file === -1 ? undefined : invocation.argv[file + 1];
+  const following = flag?.kind === 'static' && (flag.value === '-c' || flag.value === '--command') ? invocation.argv[file + 2] : undefined;
   const words = joined(invocation.positionals);
   const watched: Arg[] =
     invocation.program !== 'watch' || invocation.positionals.length === 0

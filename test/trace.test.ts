@@ -334,6 +334,8 @@ while os.waitpid(sub, os.WNOHANG) == (0, 0):
       `flock lk -c 'bash -c "sleep 0"'`,
       `flock -w "$(echo 5)" lk -c 'bash -c "sleep 0"'`,
       `flock -w 5 lk -c 'bash -c "sleep 0"'; flock lk2 echo 'sleep 0'`,
+      // A `-c` of the wrapped command's own isn't the wrapper's.
+      `flock -w 5 lk -c 'bash -c "sleep 0"'; flock lk2 grep -c 'sleep 0' /dev/null`,
     ]) {
       fresh();
       const analysis = analyze(source, { cwd: work });

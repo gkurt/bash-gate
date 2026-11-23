@@ -307,11 +307,12 @@ interface Call {
 
 /**
  * Syntax of Bash's that dash reads otherwise or not at all: `&>`, `|&`, `((` (not `$((`), `$'…'`, `$"…"`, `$[…]`,
- * `<<<`, process substitution, `[[`, `;&`, brace expansion, `function`, `select`, `coproc`, arrays, and expansions
- * POSIX doesn't have (`${x:1}`, `${x/a/b}`, `${x^}`, `${x,}`, `${!x}`, `${x@Q}`, `${a[0]}`).
+ * `<<<`, process substitution, `[[`, `;&`, brace expansion, `function`, `select`, `coproc`, arrays, expansions
+ * POSIX doesn't have (`${x:1}`, `${x/a/b}`, `${x^}`, `${x,}`, `${!x}`, `${x@Q}`, `${a[0]}`), and `time`, a program
+ * to dash (`time -o file cmd` writes the file).
  */
 const bashOnly =
-  /&>|\|&|(^|[^$])\(\(|\$['"[]|<<<|[<>]\(|\[\[|;;?&|\{[^\s{}]*(,|\.\.)[^\s{}]*\}|(^|[\s;&|(])(function|select|coproc)\s|\w=\(|\$\{(!|\w+(\[|:[\s\d]|\/|\^|,|@))/;
+  /&>|\|&|(^|[^$])\(\(|\$['"[]|<<<|[<>]\(|\[\[|;;?&|\{[^\s{}]*(,|\.\.)[^\s{}]*\}|(^|[\s;&|(])(function|select|coproc)\s|\w=\(|\$\{(!|\w+(\[|:[\s\d]|\/|\^|,|@))|(^|[;&|({}\n`]|\$\(|\b(then|do|else|elif|!))\s*time(?=[\s;&|)]|$)/;
 
 /**
  * Builtins Bash has and dash doesn't, where a command starts: under dash they're not found and the rest runs on
@@ -770,6 +771,8 @@ class Walker {
   running = new Set<string>();
   /** What code that runs later emitted, which walking it in another state doesn't emit again. */
   emitted = new Set<string>();
+  /** Invocations already recorded by one reading of code that's being walked again in another (bun's scripts). */
+  again: Set<string> | undefined;
   files: Probe | undefined;
   /** Whether code walked may open the shell's output or errors for reading (`1<f`, `<>`): see `redirections`. */
   outputsRead = false;
@@ -3342,10 +3345,18 @@ class Walker {
       for (const config of parsed.configs) this.gitConfigEntry(config, state, ctx, call);
       followed = this.gitProject(cwd, parsed, state, ctx, { ...call, ...(recorded ? { recorded } : {}) });
     } else if (scripts) {
-      // Run with `sh -c`, which expands aliases.
+      // Run with `sh -c`, which expands aliases. bun runs `bash -c` where bash is on PATH, which doesn't, and finds a
+      // function before a special builtin of its name: both are walked.
       for (const [name, script] of scripts.run) {
         this.dashSyntax(script, ctx, call, `${program} ${name}`);
+        const before = this.analysis.invocations.length;
         this.code(script, shellState(state, cwd, 'sh'), ctx, call, `${program} ${name}`);
+        if (program !== 'bun') continue;
+        // What the second reading runs as the first did is there already.
+        const outer = this.again;
+        this.again = new Set(this.analysis.invocations.slice(before).map((invocation) => JSON.stringify(invocation)));
+        this.code(script, shellState(state, cwd, 'bash'), ctx, call, `${program} ${name}`);
+        this.again = outer;
       }
       followed = scripts.followed;
     } else if (program === 'ssh') {
@@ -4573,6 +4584,7 @@ class Walker {
       if (this.emitted.has(key)) return undefined;
       this.emitted.add(key);
     }
+    if (this.again?.has(JSON.stringify(invocation))) return undefined;
     this.analysis.invocations.push(invocation);
     return invocation;
   }

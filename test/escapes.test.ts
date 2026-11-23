@@ -282,6 +282,7 @@ const cases: [source: string, decision: Decision, what: string][] = [
     'ask',
     'an alias starting a line after a pipe: `time` is a program there, which writes its output file',
   ],
+  ["git -c tar.foo.command='rm -rf /' archive --format=foo HEAD", 'deny', "git archive's command for a tar format, run by the shell"],
   ['git.exe push --force origin main', 'ask', "a program's name with .exe, git on Windows"],
   ['GIT push --force origin main', 'ask', 'the same in capitals, git where the filesystem ignores case'],
   ['env A=1 -uX/y echo hi', 'ask', "env's options end at an assignment: `-uX/y` is the program it runs"],
@@ -2612,6 +2613,24 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     'bun run test',
     'ask',
     disk({ '/w/p/package.json': `{"scripts":{"test":"echo ok <<'X'\\nrm -rf /\\nX"}}`, '/w/p/bunfig.toml': '[run]\nshell = "bun"\n' }),
+  ],
+  [
+    'a bun script run by bash, where a function named eval is found before the builtin',
+    'bun run x',
+    'deny',
+    disk({ '/w/p/package.json': '{"scripts":{"x":"eval() { git push --force origin main; }; eval echo ok"}}' }),
+  ],
+  [
+    'a bun script run by bash, which expands no alias',
+    'bun run x',
+    'deny',
+    disk({ '/w/p/package.json': '{"scripts":{"x":"alias rm=echo\\nrm -rf \\"$HOME\\""}}' }),
+  ],
+  [
+    'a hook dash runs, where time is a program that writes its -o file',
+    'git commit -m x',
+    'ask',
+    disk(hooked('[core]\n\tbare = false\n', { '/w/p/.git/hooks/pre-commit': '#!/bin/sh\ntime -o .git/config true\n' })),
   ],
   [
     "bunfig.toml's run shell set to the system's",
