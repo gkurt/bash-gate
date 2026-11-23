@@ -282,6 +282,9 @@ const cases: [source: string, decision: Decision, what: string][] = [
     'ask',
     'an alias starting a line after a pipe: `time` is a program there, which writes its output file',
   ],
+  ['env A=1 -uX/y echo hi', 'ask', "env's options end at an assignment: `-uX/y` is the program it runs"],
+  ['env A=1 -Cd/y echo hi', 'ask', 'the same with -C'],
+  ['env A=1 B=2 echo hi', 'allow', 'assignments and then the command'],
   // What's known of the end of a name only known at run time.
   ['cat "${NETRC:-${HOME}/.netrc}"', 'ask', 'a default with an expansion in it, whose end is past the inner brace'],
   ['cat "${XDG_CONFIG_HOME:-${HOME}/.config}/gh/hosts.yml"', 'ask', 'the same, with the rest after it'],

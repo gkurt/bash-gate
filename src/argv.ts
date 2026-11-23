@@ -201,6 +201,8 @@ export function normalize(args: Arg[], spec: CommandSpec | undefined): Parsed {
       const assigns = command.assignments === 'any' || (command.assignments === true && assignment.test(start));
       if (equals && whole && assigns) {
         parsed.env.push(arg);
+        // Options end at it, as at any word that isn't one: `env A=1 -uX/y cat` runs `-uX/y`.
+        ended = true;
         continue;
       }
       // Before the command (`timeout $x cat`), a word that may be several holds its start, and one that may be an
