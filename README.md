@@ -108,7 +108,9 @@ const policy: Policy = {
 ```
 
 - `command`: the program, then subcommands, alternatives after `|`, and `*` for any.
-- `options`: any of these options is given, spelled however the spec allows.
+- `options`: any of these options is given, spelled however the spec allows, with one dash or two. A deny or ask rule's
+  option also matches the program's own where the command has one of that name (`git -c` beside `commit -c`), and an
+  option the spec doesn't know there by any of its names (`npm ls -g`).
 - `args`, `writes` and `outputs`: globs matched against paths (`writes`: every file it writes, its redirections included;
   `outputs`: only those its own arguments name, as `sort -o x` does), as written, as resolved against the tracked working directory, and
   as their real path when the analysis had a filesystem (see below). Deny and ask rules match any path form, and may
@@ -122,14 +124,16 @@ const policy: Policy = {
   the start, so it may match a deny or ask rule's relative glob. An allow rule's relative glob matches only paths that
   stay under the start (`**/*.log` doesn't match `../x.log`). A glob argument spelled as a rule's glob (`rm -rf /*`
   against `/*`) matches it, whatever it expands to. A program with no spec may write files no one names
-  (`install x ~/.bashrc`), so a `writes` deny or ask rule may match it. Deny and ask rules match in any case, and `.git` by
+  (`install x ~/.bashrc`) and have any effect, so a `writes`, `outputs` or `effects` deny or ask rule may match it, and
+  such an allow rule only may. Deny and ask rules match in any case, and `.git` by
   its Windows short name `GIT~1`, as a filesystem that ignores case takes them. They also match a path as Windows
   names the file: `\` as `/`, and a name without the dots, spaces or stream it ends in (`.git./config`,
   `.git::$INDEX_ALLOCATION`). A path with a drive letter (`C:/…`) may be anywhere. A command's program in another case or
-  with `.exe` (`GIT push`, `rm.exe`) may match a rule for it, as such a filesystem and Windows find that program, and is
+  with `.exe` or another compatibility form (`GIT push`, `rm.exe`, `ſsh`) may match a rule for it, as such a filesystem and Windows find that program, and is
   read with its spec.
 - `effects`: `fs:read`, `fs:write`, `fs:delete`, `network`, `network:read`, `privilege`, `exec:arbitrary`,
-  `exec:project`, `exec:file`, `exec:remote`, `exec:nested`, `shell-state`, `secrets:read`, `secrets:print`. `exec:nested` is git
+  `exec:project`, `exec:file`, `exec:remote`, `exec:nested`, `shell-state`, `secrets:read`, `secrets:print`. A deny or ask
+  rule on `exec:file` or `exec:project` matches `exec:arbitrary` too, and one on `network:read` matches `network`. `exec:nested` is git
   looking into repositories nested in its work tree that the analysis couldn't look for (see the filesystem below);
   `recommended` allows it. `secrets:read` reads what is likely a
   secret: the environment as a whole (`printenv`, `env` or `export -p` alone, `declare -p`, `local -p`, `set` alone,
@@ -209,10 +213,11 @@ const policy: Policy = {
 
   ```ts
   analyze('terraform -chdir=infra plan -out tfplan -var x=1').invocations[0].dryRun;
-  // { text: 'terraform -chdir=infra apply -var x=1', shape: 'terraform apply --var=<v>', effects: ['exec:project', 'network'] }
+  // { text: 'terraform -chdir=infra apply -var x=1', shape: 'terraform apply --chdir=<v> --var=<v>', effects: ['exec:project', 'network'] }
   ```
 
-- An allow rule never applies to a program given by a non-system path (`./ls`).
+- An allow rule never applies to a program given by a non-system path (`./ls`), or found where the analysis can't say
+  (`hash -p "$x" ls`).
 - Findings (`parse-error`, `dynamic-command`, `dynamic-script`, `dynamic-arithmetic`, `sensitive-variable`,
   `exec-config`, `loads-code`, `unknown-alias`, `too-deep`, `unknown-syntax`, `unknown-file`, `project-file`) ask unless
   `policy.findings` says otherwise. `recommended` allows `project-file`: a file only project code it runs may have

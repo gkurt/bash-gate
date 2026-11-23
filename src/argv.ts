@@ -298,8 +298,13 @@ export function specAt(spec: CommandSpec | undefined, subcommands: string[]): Co
 
 /** The canonical name of an option as `spec` spells it, or the name itself when the spec doesn't know it. */
 export function canonicalOption(spec: CommandSpec | undefined, name: string): string {
+  return optionNames(spec, name)[0]!;
+}
+
+/** Every name of the option `name` is one of, the canonical one first; `[name]` when the spec doesn't know it. */
+export function optionNames(spec: CommandSpec | undefined, name: string): string[] {
   const option = name.startsWith('--') ? findLong(spec, name) : findOption(spec, name);
-  return option?.names[0] ?? name;
+  return option?.names ?? [name];
 }
 
 export function isOption(value: string): boolean {

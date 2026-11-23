@@ -1,5 +1,5 @@
 import { analyze, type Environment } from './analyze.ts';
-import { canonicalOption, specAt } from './argv.ts';
+import { canonicalOption, optionNames, specAt } from './argv.ts';
 import { answer, answers, snapshot, type FileSystem } from './files.ts';
 import { isSystemPath, relativePath, resolvePath, tildePath } from './paths.ts';
 import { foldProgram, specFor } from './specs.ts';
@@ -165,9 +165,14 @@ function decide(invocation: Invocation, policy: Policy, start: Start): Reason {
   const hit = (decision: Decision, tri: Tri) => matches.find(([rule, t]) => rule.decision === decision && t === tri)?.[0];
   const denied = hit('deny', 2);
   if (denied) return { ...base, decision: 'deny', certain: true, rule: denied, message: denied.reason ?? `Denied: ${describe(denied)}` };
-  const trusted = !invocation.path || isSystemPath(invocation.path);
+  // A program found where the analysis can't say (`hash -p "$x" ls`) may be any file.
+  const trusted = invocation.path ? isSystemPath(invocation.path) : !invocation.unplaced;
   const allowed = trusted ? hit('allow', 2) : undefined;
-  const why = trusted ? `No rule allows \`${invocation.shape}\`` : `\`${invocation.path}\` isn't a system program`;
+  const why = trusted
+    ? `No rule allows \`${invocation.shape}\``
+    : invocation.path
+      ? `\`${invocation.path}\` isn't a system program`
+      : `Where \`${invocation.program}\` is found isn't known`;
   const above: Reason = allowed
     ? { ...base, decision: 'allow', certain: true, rule: allowed, message: `Allowed: ${describe(allowed)}` }
     : { ...base, decision: policy.default ?? 'ask', certain: true, message: why };
@@ -206,14 +211,12 @@ export function matchRule(rule: Rule, invocation: Invocation, start: Start = {})
   if (rule.command !== undefined) and(matchCommand(rule.command, invocation));
   if (rule.options && result > 0) and(matchOptions(rule.options, invocation, all));
   if (rule.args && result > 0) and(matchPaths(rule.args, invocation.positionals, invocation, all, start));
-  if (rule.writes && result > 0) {
-    const named = matchPaths(rule.writes, invocation.writes, invocation, all, start);
-    // A program with no spec may write files no one can name (`install x ~/.bashrc`): they may be any.
-    const unnamed = invocation.kind === 'external' && !invocation.specified;
-    and(unnamed ? (all ? (Math.min(named, 1) as Tri) : (Math.max(named, 1) as Tri)) : named);
-  }
-  if (rule.outputs && result > 0) and(matchPaths(rule.outputs, invocation.outputs, invocation, all, start));
-  if (rule.effects && result > 0) and(matchEffects(rule.effects, invocation, all));
+  // A program with no spec may write files no one can name (`install x ~/.bashrc`), and have any effect: they may be any.
+  const unnamed = invocation.kind === 'external' && !invocation.specified;
+  const unsure = (tri: Tri): Tri => (!unnamed ? tri : all ? (Math.min(tri, 1) as Tri) : (Math.max(tri, 1) as Tri));
+  if (rule.writes && result > 0) and(unsure(matchPaths(rule.writes, invocation.writes, invocation, all, start)));
+  if (rule.outputs && result > 0) and(unsure(matchPaths(rule.outputs, invocation.outputs, invocation, all, start)));
+  if (rule.effects && result > 0) and(unsure(matchEffects(rule.effects, invocation, all)));
   return result;
 }
 
@@ -239,18 +242,24 @@ function matchCommand(pattern: string, invocation: Invocation): Tri {
     if (unknown?.kind === 'dynamic') return 1;
     if (!unknown) return 0;
     const named = alternatives.includes('*') || alternatives.includes(unknown.value);
-    // A first word git doesn't know may be an alias of any command, from a config the analysis never reads.
-    if (!named || k < subcommands.length - 1) return foldProgram(invocation.program) === 'git' && k === 0 ? 1 : 0;
+    // A first word git, cargo or gh doesn't know may be an alias of any command, from a config the analysis never
+    // reads, and npm's a prefix of one (`npm pub`).
+    if (!named || k < subcommands.length - 1) return aliasing.has(foldProgram(invocation.program)) && k === 0 ? 1 : 0;
   }
   return matched;
 }
+
+/** Programs whose first word may stand for another command. */
+const aliasing = new Set(['git', 'cargo', 'gh', 'npm']);
 
 /** Any of `names` is given (`all`: every option given is one of `names`). */
 function matchOptions(names: string[], invocation: Invocation, all: boolean): Tri {
   const root = invocation.program === null ? undefined : specFor(invocation.program);
   const leaf = specAt(root, invocation.subcommands);
+  // One dash or two: Go's flag package, and terraform, read `-x` as `--x`.
+  const spelled = names.flatMap((name) => (/^-[^-]./.test(name) ? [name, `-${name}`] : [name]));
   const canonical = new Set(
-    names.map((name) => {
+    spelled.map((name) => {
       const atLeaf = canonicalOption(leaf, name);
       return atLeaf !== name ? atLeaf : canonicalOption(root, name);
     }),
@@ -260,7 +269,10 @@ function matchOptions(names: string[], invocation: Invocation, all: boolean): Tr
     if (Object.keys(invocation.options).some((name) => !canonical.has(name))) return 0;
     return unsure ? 1 : 2;
   }
-  if (Object.keys(invocation.options).some((name) => canonical.has(name))) return 2;
+  // A deny or ask rule's option may be the program's own where the command has one of that name too (`git -c` beside
+  // `commit -c`), and may be recorded as it was written, by any of its names, where it wasn't known (`npm ls -g`).
+  const any = new Set([...canonical, ...spelled.flatMap((name) => [...optionNames(leaf, name), ...optionNames(root, name)])]);
+  if (Object.keys(invocation.options).some((name) => any.has(name))) return 2;
   return unsure ? 1 : 0;
 }
 
@@ -274,9 +286,14 @@ function matchEffects(effects: Effect[], invocation: Invocation, all: boolean): 
     if (invocation.effects.some((effect) => !effects.includes(effect))) return 0;
     return invocation.program === null || possible.some((effect) => !effects.includes(effect)) ? 1 : 2;
   }
-  if (effects.some((effect) => invocation.effects.includes(effect))) return 2;
-  return invocation.program === null || effects.some((effect) => possible.includes(effect)) ? 1 : 0;
+  // What can do more does what's less too: arbitrary code may be a file's or the project's, and any network a read.
+  const does = (owned: Effect[], effect: Effect) => owned.some((own) => own === effect || implied[own]?.includes(effect));
+  if (effects.some((effect) => does(invocation.effects, effect))) return 2;
+  return invocation.program === null || effects.some((effect) => does(possible, effect)) ? 1 : 0;
 }
+
+/** Effects that include others, for a rule that asks or denies on the lesser. */
+const implied: Partial<Record<Effect, Effect[]>> = { 'exec:arbitrary': ['exec:file', 'exec:project'], network: ['network:read'] };
 
 /**
  * Whether any of `args` matches any of `globs` (`all`: every one does), as written, as a path resolved against where

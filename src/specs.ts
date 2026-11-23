@@ -4284,12 +4284,19 @@ function parseTerraform(args: Arg[], parsed: Parsed): void {
       if (arg.prefix.startsWith('-') || arg.prefix === '') {
         parsed.maybeOptions = true;
         parsed.unknownSubcommand = arg;
-        parsed.effects.add('exec:project').add('network');
+        // It may be `-chdir=DIR`, another project's configuration and providers.
+        parsed.effects.add('exec:project').add('exec:file').add('network');
         return;
       }
       break;
     }
     if (!arg.value.startsWith('-')) break;
+    // It adds `complete -C terraform terraform` to the shell's startup files, or takes it out.
+    if (/^--?(un)?install-autocomplete$/.test(arg.value)) {
+      parsed.writes.push({ kind: 'static', value: '~/.bashrc' }, { kind: 'static', value: '~/.zshrc' });
+      parsed.effects.add('fs:write');
+      return;
+    }
     const chdir = /^--?chdir=([\s\S]*)$/.exec(arg.value);
     // Any other option before the command is an error, and nothing runs.
     if (!chdir) return;
@@ -4307,7 +4314,10 @@ function parseTerraform(args: Arg[], parsed: Parsed): void {
     );
   const cwd = parsed.cwd;
   Object.assign(parsed, normalize(rest, terraformCommands));
-  if (cwd) parsed.cwd = cwd;
+  if (cwd) {
+    parsed.cwd = cwd;
+    (parsed.options['--chdir'] ??= []).push(cwd);
+  }
   if (parsed.subcommands.length === 0) {
     // No command prints help; one it doesn't know is an error.
     if (parsed.unknownSubcommand?.kind === 'dynamic') parsed.effects.add('exec:project').add('network');
@@ -6953,7 +6963,11 @@ export function specFor(program: string): CommandSpec | undefined {
 
 /** A program's name as a filesystem that ignores case and Windows' `.exe` find it: `GIT` and `git.exe` are git. */
 export function foldProgram(program: string): string {
-  return program.toLowerCase().replace(/\.exe$/, '');
+  // Compatibility forms fold too, as a filesystem that ignores case may (`ſudo`, with a long s, is `sudo`).
+  return program
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\.exe$/, '');
 }
 
 const specs = new Map(Object.entries(programs).flatMap(([key, spec]) => key.split('|').map((name) => [name, spec] as const)));

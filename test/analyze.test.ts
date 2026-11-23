@@ -1390,7 +1390,7 @@ describe('dry runs', () => {
     [
       'terraform -chdir=infra plan -out tfplan -var x=1',
       ['exec:project', 'fs:write', 'network:read'],
-      ['terraform -chdir=infra apply -var x=1', 'terraform apply --var=<v>', ['exec:project', 'network']],
+      ['terraform -chdir=infra apply -var x=1', 'terraform apply --chdir=<v> --var=<v>', ['exec:project', 'network']],
     ],
     [
       'terraform state rm -dry-run aws_instance.x',
