@@ -1878,6 +1878,12 @@ class Walker {
       const inner = node.type === 'HereDocBody' ? { ...ctx, late: true } : ctx;
       // Backquotes are parsed as they run, like a process substitution.
       const backquoted = node.type === 'CommandExpansion' && node.text.startsWith('`');
+      if (backquoted && hereDocLines(node.text, false) !== node.text) {
+        // Bash joins a backquoted body's continued lines before it reads anything in it, quotes included:
+        // `` `ls 'r\⏎s'` `` runs `ls rs`. The parser kept the line break in the quotes, so the text Bash reads is walked.
+        const text = hereDocLines(node.text, false);
+        return this.expansions(text, state, ctx, this.at(ctx, state, node), 'backquotes', ctx.quoted === true);
+      }
       forEachChild(node, (child) =>
         visit(child, node.type === 'DoubleQuoted' && child.type === 'CommandExpansion' ? { ...inner, quoted: true } : inner, backquoted),
       );

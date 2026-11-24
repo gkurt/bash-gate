@@ -174,6 +174,7 @@ export const scripts = [
   ': $((1/0)); cat() { :; }\ncat a\nUID=0; ls() { :; }\nls b\nx=abc; : ${x:1:-5}; sort() { :; }\nsort c\nf() { UID=0; grep() { :; }; }\nf\ngrep d',
   "eval $': $((1/0))\\ncat() { :; }'\ncat e; x=08; : $((x)); ls() { :; }\nls f",
   "esacs=a; cat {$$,}'s',d}e {x,$}\"t\" {$'u',v}; ls {$$$,}'s' {\\$$,}'s'",
+  'echo `ls \'r\\\ns\'` "`cat \'a\\\nb\' \\"c\\\\\\\nd\\"`" `sort "e\\\\\nf"`; echo $(grep \'g\\\nh\')',
 ];
 
 /** Scripts that run what the analysis can't see, behind a finding: the finding must account for it. */

@@ -1468,3 +1468,8 @@ Rejected or left:
 - `argv[0]` matched by basename, and a walked shell losing checks after `exec:file`: neither could be made to bite (the analysis marks the renames `unplaced` with a finding; every loose shell form came with a `dynamic-script` finding).
 Costs: none.
 Needs a decision: none.
+
+## Differential run M: the generated tests and sweeps at nightly counts on d5a7d82, 2026-11-24, see commit
+One failure:
+- Mutated: ``cat <!$(…) `ls 'r\`` ⏎ ``s'` `` ran `ls rs`, which wasn't predicted (seed -426702120). Inside backquotes Bash removes `\` and a newline before it reads the body, even inside single or double quotes (`$(…)` keeps them); the analysis kept the line break in the quotes. → A backquoted body with a continued line is walked as Bash reads it, as here-documents already were. Checked against Bash for single, double and no quotes, `\\` before the newline, `\"` in and out of double quotes, and `$(…)`. A script in `test/scripts.ts` fails on d5a7d82.
+The seed replays clean, and the full suite passes. The sweeps on seed 749427485 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered.
