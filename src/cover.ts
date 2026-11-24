@@ -52,11 +52,22 @@ function predicts(invocation: Invocation, argv: string[], anyProgram: boolean): 
       : anyProgram
         ? { kind: 'dynamic', text: '', reason: 'placeholder', split: false, prefix: '' }
         : { kind: 'static', value: invocation.program };
-  return matches([head, ...rest], argv, invocation.open);
+  return matches([head, ...rest], argv, invocation.open, invocation.home);
+}
+
+/**
+ * Whether a static word predicts `word`: the same text, or for one starting with a tilde (`~`, `~/x`), what Bash expands
+ * it to, under `home`, or any home when that isn't known.
+ */
+function same(value: string, word: string, home: string | undefined): boolean {
+  if (value === word) return true;
+  if (value !== '~' && !value.startsWith('~/')) return false;
+  const rest = value.slice(1);
+  return home === undefined ? word.startsWith('/') && word.endsWith(rest) : word === `${home}${rest}`;
 }
 
 /** The positions in `words` each prefix of the pattern may reach, a step at a time: no backtracking over split words. */
-function matches(pattern: Arg[], words: string[], open: boolean): boolean {
+function matches(pattern: Arg[], words: string[], open: boolean, home?: string): boolean {
   let reached = Array.from({ length: words.length + 1 }, () => false);
   reached[0] = true;
   for (const arg of pattern) {
@@ -66,7 +77,7 @@ function matches(pattern: Arg[], words: string[], open: boolean): boolean {
       if (first !== -1) next.fill(true, first);
     } else {
       for (const [i, word] of words.entries())
-        if (reached[i] && (arg.kind === 'static' ? arg.value === word : word.startsWith(arg.prefix))) next[i + 1] = true;
+        if (reached[i] && (arg.kind === 'static' ? same(arg.value, word, home) : word.startsWith(arg.prefix))) next[i + 1] = true;
     }
     reached = next;
   }

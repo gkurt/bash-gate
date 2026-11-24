@@ -1456,6 +1456,16 @@ describe('a program the analysis leaves unknown covers only its own call', () =>
   ] as const)('%s still covers its own call', (source, argv) => expect(covers(analyze(source), [...argv])).toBe(true));
 });
 
+test("a tilde covers what Bash expands it to, under the run's home or any", () => {
+  const known = analyze('ls ~ ~/x', { env: { HOME: '/home/u' } });
+  expect(covers(known, ['ls', '/home/u', '/home/u/x'])).toBe(true);
+  expect(covers(known, ['ls', '~', '~/x'])).toBe(true);
+  expect(covers(known, ['ls', '/home/v', '/home/u/x'])).toBe(false);
+  const unknown = analyze('cat ~/f');
+  expect(covers(unknown, ['cat', '/root/f'])).toBe(true);
+  expect(covers(unknown, ['cat', '/root/g'])).toBe(false);
+});
+
 test('words that may split are matched without backtracking', () => {
   const split = analyze(`x=$(cat f); if false; then /usr/bin/true ${'$x '.repeat(14)}Z; fi`);
   const words = Array.from({ length: 60 }, () => 'a');

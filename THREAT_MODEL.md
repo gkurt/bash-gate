@@ -158,8 +158,10 @@ given, as S1 defines it, or fails with EPERM before the program runs. Covered me
 is; never a path with `..` after a name or under `/proc`, which the kernel reads through symlinks), and so is the name it's started under (its `argv[0]`, which `exec -a` sets and some programs act on). The shell a
 wrapper runs code through (`flock -c`, `watch`) is covered only from a system directory. So does one whose arguments can't be read. From
 the moment an exec stops until the kernel has copied its arguments or failed it, every other process and thread in the
-tree is stopped, so nothing in it can change what the exec runs after the check. What a program the analysis doesn't
-follow inside starts (`git`, `make`, a script file) isn't checked: that's its behaviour, out of scope above. The
+tree is stopped, so nothing in it can change what the exec runs after the check. A word with a tilde (`~/x`) covers what Bash expands it to, under the run's home. What a program the analysis doesn't
+follow inside starts (`git`, `make`, a script file) isn't checked: that's its behaviour, out of scope above. A script
+with no `#!`, which Bash (or `env`'s `execvp`, through `/bin/sh`) runs in the process whose exec failed, is checked as
+the script's own code: stricter than it needs to be. The
 supervisor checks execs only: a builtin's write needs none. Under it no exec gains privileges (`no_new_privs`), no
 process holds `CAP_SYS_PTRACE` (root included), no process leaves the tree (a clone with `CLONE_UNTRACED` fails), i386
 execs kill the process, and so does any x32 system call.

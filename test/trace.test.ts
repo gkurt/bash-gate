@@ -281,6 +281,14 @@ while os.waitpid(sub, os.WNOHANG) == (0, 0):
     expect(existsSync(join(work, 'ran'))).toBe(false);
   });
 
+  test('a tilde Bash expands is covered, and so is dash as the shell flock -c runs', async () => {
+    fresh();
+    const tilde = await run('ls ~ >/dev/null', options({ env: { PATH: '/usr/bin:/bin', HOME: work } }));
+    expect(tilde.execs.map(({ covered, refused }) => [covered, refused])).toEqual([[true, false]]);
+    const dash = await run('flock lk -c "true"', options({ env: { PATH: '/usr/bin:/bin', SHELL: '/bin/dash' } }));
+    expect(dash.execs.filter(({ refused }) => refused)).toEqual([]);
+  });
+
   test('a relative path from a directory a symlink leads elsewhere is refused', async () => {
     fresh();
     const other = join(dir, 'other');

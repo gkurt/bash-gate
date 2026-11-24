@@ -1456,3 +1456,15 @@ Not reached: the `bash -c` option matrix, `env -i` inheritance and `exec` edge c
 Rejected or left: none.
 Costs: `alias -p` in code `sh` runs asks. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 103: src/cover.ts and src/trace/ against real execs (seventh loop, differential), 2026-11-24, see commit
+The reviewer (Opus) ran commands under the tracer in `trace` mode and probed `covers` in-process. No exec was found covered that the analysis didn't predict; the findings make the tracer stricter than S6 says, which `enforce` turns into refusals. The new trace and analyze.test checks fail on a505237.
+Confirmed and fixed:
+- `ls ~`, `cat ~/f`, `touch ~/x` → `covered=false`: the analysis keeps `~/x` as text, Bash passes `$HOME/x`, and `covers` compared text only. In `enforce` mode every such command was refused. → A static word with a tilde covers what Bash expands it to, under the run's home (or any home when that isn't known).
+- `SHELL=/bin/dash flock L -c true` → `/bin/dash -c true covered=false`: the analysis walks dash's code as a system shell's, and the tracer's shells were `bash` and `sh`. → `dash` is one.
+Rejected or left:
+- A script with no `#!` (`./x`, and `env ./x` through glibc's `/bin/sh ./x`) is checked as the shell's own code, where S6 said a script file isn't: stricter only. The supervisor doesn't tell ENOEXEC from a failed `PATH` try, so it stays, and THREAT_MODEL says so.
+- `touch '~/y'` is covered by text, while the analysis's `~/y` means `$HOME/y` (the run writes `./~/y`): a meaning gap in the stricter direction for `recommended` (a home write asks).
+- `argv[0]` matched by basename, and a walked shell losing checks after `exec:file`: neither could be made to bite (the analysis marks the renames `unplaced` with a finding; every loose shell form came with a `dynamic-script` finding).
+Costs: none.
+Needs a decision: none.

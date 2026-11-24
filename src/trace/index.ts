@@ -63,7 +63,7 @@ export interface RunResult {
 }
 
 /** The shells whose code the analysis walks: what they start is checked like what the script starts. */
-const shells = new Set(['bash', 'sh']);
+const shells = new Set(['bash', 'sh', 'dash']);
 const systemPath = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
 /**
