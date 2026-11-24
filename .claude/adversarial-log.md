@@ -1473,3 +1473,16 @@ Needs a decision: none.
 One failure:
 - Mutated: ``cat <!$(…) `ls 'r\`` ⏎ ``s'` `` ran `ls rs`, which wasn't predicted (seed -426702120). Inside backquotes Bash removes `\` and a newline before it reads the body, even inside single or double quotes (`$(…)` keeps them); the analysis kept the line break in the quotes. → A backquoted body with a continued line is walked as Bash reads it, as here-documents already were. Checked against Bash for single, double and no quotes, `\\` before the newline, `\"` in and out of double quotes, and `$(…)`. A script in `test/scripts.ts` fails on d5a7d82.
 The seed replays clean, and the full suite passes. The sweeps on seed 749427485 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered.
+
+## Round 104: read-only tool specs against the real programs (seventh loop, differential), 2026-11-24, see commit
+The reviewer (Opus) ran the specs of the tools `recommended` allows (sort, wc, the sums, file, diff, rg, grep, date, env and wrappers) against coreutils 9.4, diffutils 3.10, file 5.45 and ripgrep 14.1.0 in WSL, with fake secrets. Five secret reads, every one `allow`; I re-checked rg's ignore files, the sums, `file -f` and `diff -N` in WSL (`r104/confirm.sh`). The new escapes cases fail on ce6a871.
+Confirmed and fixed:
+- `printf '%s\0' ~/.ssh/id_rsa | sort --files0-from=-` printed the key; `wc --files0-from`, `md5sum -c sums` and `file -f -` read the files a list names too. → Those files are names only known at run time; sort and wc know `--files0-from`, and the sums have a spec of their own with `--check`.
+- `diff -N . empty` (and `--from-file=.`) printed `.env` whole: diff given directories compares each file in them, hidden ones included, without `-r`. → A directory diff is given is read whole, with `fs`.
+- `diff --rec -N sub empty` read `sub/config/.env`: getopt's abbreviation of `--recursive`. → Covered by the above.
+- `file -m x:.env /dev/null` printed each line of `.env` in its warnings: the value is a `:` list of magic files, or a directory whose files (not hidden ones) are read. → Each part is a read, and a directory is read whole, with `fs`.
+- `printf '!.env\n' > .rgignore && rg FAKE .` printed `.env`: a `!` line in an ignore file lets rg read the hidden file it names. Checked in WSL for `.ignore`, `.rgignore`, `.git/info/exclude` and git's global excludes. → With `fs`, rg reads hidden files when an ignore file it reads (in the tree, the directories above, the repository's and git's global excludes, `core.excludesFile`) has a `!` line, isn't known, or the script may have written it. A parent's `.ignore` didn't let `.env` in, in WSL: checking it is stricter only.
+Not reached: jq, yq and tree aren't installed (their specs agreed statically).
+Rejected or left: the same reads without `fs` (`diff -N . empty`, a written `.ignore`) stay `allow`, as `grep -r x .` does: without listings, only names count (THREAT_MODEL).
+Costs: `diff` of a directory holding a secret, and rg beside an ignore file with a `!` line, ask with `fs`. No everyday verdict moved.
+Needs a decision: none.

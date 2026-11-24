@@ -565,12 +565,15 @@ function globFits(parts: readonly string[], path: string): boolean {
 }
 
 /**
- * What a program that reads directories whole reads: the directories it's given (`grep -r`, `-R`, `rg`, `diff -r`, `git
- * grep --no-index` or `--untracked`, `git diff --no-index`), whether hidden files among them (rg reads none without
- * `--hidden` or `-uu`), and the globs it limits files to (`--include`, rg's `-g`). An option the spec doesn't know may
- * make it recursive.
+ * What a program that reads directories whole reads: the directories it's given (`grep -r`, `-R`, `rg`, `diff`, `git
+ * grep --no-index` or `--untracked`, `git diff --no-index`, a magic directory of `file -m`), whether hidden files among
+ * them (rg reads none without `--hidden` or `-uu`, unless an ignore file lets them in), and the globs it limits files to
+ * (`--include`, rg's `-g`). An option the spec doesn't know may make it recursive.
  */
-function recursiveRead(program: string | null, parsed: Parsed): { roots: Arg[]; hidden: boolean; include: string[] } | undefined {
+function recursiveRead(
+  program: string | null,
+  parsed: Parsed,
+): { roots: Arg[]; hidden: boolean; include: string[]; ignores?: boolean } | undefined {
   const values = (name: string) => (parsed.options[name] ?? []).filter((value): value is Arg => value !== true);
   const statics = (names: string[]) => names.flatMap(values).flatMap((arg) => (arg.kind === 'static' ? [arg.value] : []));
   const unknown = parsed.unknownOptions.length > 0 || parsed.maybeOptions;
@@ -599,7 +602,7 @@ function recursiveRead(program: string | null, parsed: Parsed): { roots: Arg[]; 
     // Braces rg expands and `ignore` doesn't, and types, may pick any.
     const limited =
       globbed.length === globs && include.length > 0 && !include.some((glob) => glob.includes('{')) && !parsed.options['--type'];
-    return { roots: [...parsed.reads, ...patterned(given)], hidden, include: limited ? include : [] };
+    return { roots: [...parsed.reads, ...patterned(given)], hidden, include: limited ? include : [], ignores: !hidden };
   }
   // A recursive copy that follows symlinks (`cp -rL`) copies what each leads to: the copy then holds it as a file.
   if (program === 'cp') {
@@ -607,9 +610,15 @@ function recursiveRead(program: string | null, parsed: Parsed): { roots: Arg[]; 
     if (!unknown && !(recursive && parsed.options['--dereference'])) return undefined;
     return { roots: parsed.reads, hidden: true, include: [] };
   }
-  if (program === 'diff') {
-    const recursive = parsed.maybeOptions || parsed.unknownOptions.some((name) => /^-[^-]*r|^--recursive$/.test(name));
-    return recursive ? { roots: parsed.positionals, hidden: true, include: [] } : undefined;
+  // Given a directory, diff compares each file in it, hidden ones too (`diff -N . empty` prints them whole), and those
+  // below with `-r` (`--rec`).
+  if (program === 'diff') return { roots: parsed.reads, hidden: true, include: [] };
+  // `file -m` reads each file of a magic directory, but hidden ones, and prints the lines it can't read.
+  if (program === 'file') {
+    const magic = values('--magic-file').flatMap((arg): Arg[] =>
+      arg.kind === 'static' ? arg.value.split(':').flatMap((value) => (value === '' ? [] : [{ kind: 'static', value }])) : [],
+    );
+    return magic.length > 0 ? { roots: magic, hidden: false, include: [] } : undefined;
   }
   const command = parsed.subcommands[0];
   if (program !== 'git' || (command !== 'grep' && command !== 'diff')) return undefined;
@@ -3961,8 +3970,10 @@ class Walker {
     }
     for (const arg of recursive?.roots ?? []) {
       const path = place(arg);
-      if (path !== undefined && !held.has(path) && this.listingHolds(path, recursive!.hidden, recursive!.include, family, ctx, call))
-        held.add(path);
+      if (path === undefined || held.has(path)) continue;
+      // An ignore file's `!.env` lets rg read the hidden file it names.
+      const hidden = recursive!.hidden || (!!recursive!.ignores && this.mayWhitelist(path, family, ctx, call));
+      if (this.listingHolds(path, hidden, recursive!.include, family, ctx, call, !!recursive!.ignores)) held.add(path);
     }
     return held;
   }
@@ -4041,7 +4052,7 @@ class Walker {
    * that isn't known (a finding), or is deeper or wider than the analysis looks, may hold one. Without listings, none
    * is looked for.
    */
-  listingHolds(root: string, hidden: boolean, include: string[], family: Set<string>, ctx: Context, call: Call): boolean {
+  listingHolds(root: string, hidden: boolean, include: string[], family: Set<string>, ctx: Context, call: Call, ignores = false): boolean {
     const files = this.files!;
     if (!files.lists) return false;
     const matcher = include.length > 0 ? ignore().add(include) : undefined;
@@ -4056,6 +4067,7 @@ class Walker {
       }
       if (names === null) continue;
       if (depth >= 16 && names.length > 0) return true;
+      if (ignores && !hidden && this.dirWhitelists(dir, names, ctx)) return this.listingHolds(root, true, include, family, ctx, call);
       for (const name of names) {
         if (!hidden && name.startsWith('.')) continue;
         if (name.toLowerCase() === 'node_modules') continue;
@@ -4071,6 +4083,49 @@ class Walker {
       }
     }
     return false;
+  }
+
+  /**
+   * Whether an ignore file rg reads above `root` may let hidden files in with a `!` line (`!.env`): one in a directory
+   * above it, or git's global excludes. Those in `root` and below are `listingHolds`'s.
+   */
+  mayWhitelist(root: string, family: Set<string>, ctx: Context, call: Call): boolean {
+    const files = this.files!;
+    if (!files.lists) return false;
+    for (let dir = root; dir !== '/';) {
+      dir = dir.slice(0, dir.lastIndexOf('/')) || '/';
+      const names = files.readDirectory(dir);
+      if (names === undefined || (names !== null && this.dirWhitelists(dir, names, ctx))) return true;
+    }
+    const excludes = call.home?.startsWith('/') ? [`${call.home}/.config/git/ignore`] : [];
+    for (const config of family) {
+      const text = files.readFile(config);
+      if (typeof text !== 'string') continue;
+      for (const entry of parseGitConfig(text).entries) {
+        if (entry.key !== 'core.excludesfile') continue;
+        const path = this.openedPath(config.slice(0, config.lastIndexOf('/')) || '/', entry.value, call.home);
+        if (path === undefined || /[$`]/.test(entry.value)) return true;
+        excludes.push(path);
+      }
+    }
+    return excludes.some((path) => this.whitelists(path, ctx));
+  }
+
+  /** Whether an ignore file rg reads in `dir` (which holds `names`) may let hidden files in. */
+  dirWhitelists(dir: string, names: string[], ctx: Context): boolean {
+    const at = (name: string) => `${dir === '/' ? '' : dir}/${name}`;
+    const here = ['.ignore', '.rgignore', '.gitignore'].filter(
+      (name) => names.includes(name) || this.changed(at(name), ctx, 'contents') === true,
+    );
+    if (names.includes('.git')) here.push('.git/info/exclude');
+    return here.some((name) => this.whitelists(at(name), ctx));
+  }
+
+  /** Whether an ignore file may let in what it would skip: a `!` line, contents not known, or ones the script may have written. */
+  whitelists(path: string, ctx: Context): boolean {
+    if (this.changed(path, ctx, 'contents') === true) return true;
+    const text = this.files!.readFile(path);
+    return text === undefined || (text !== null && /^[^\S\n]*!/m.test(text));
   }
 
   /**

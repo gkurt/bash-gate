@@ -946,6 +946,13 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ['x=echo; f(){ ( local x ); x=rm; }; f; $x -rf /', 'deny', 'a local in a subshell'],
   ["x=echo; PS4='$($x -rf /)+ '; set -x; x=rm true", 'deny', 'PS4 expanded with the temporary environment'],
   ["x=echo; PS4='$($x -rf /)+ '; set -x; x=rm y=1 x=echo", 'deny', 'PS4 expanded between the assignments of one statement'],
+  ["printf '%s\\0' ~/.ssh/id_rsa | sort --files0-from=-", 'ask', 'sort reading the files a list names'],
+  ['sort --files0 list', 'ask', 'the same, abbreviated'],
+  ["printf '%s\\0' .env | wc --files0-from=-", 'ask', 'the same, wc'],
+  ['md5sum --check sums', 'ask', 'a list of sums, whose files are read'],
+  ["printf '.env\\n' | file -f -", 'ask', 'file reading the files a list names'],
+  ['file -m x:.env /dev/null', 'ask', 'a magic file in a list of them, whose bad lines are printed'],
+  ['file --magic-file=.env:/usr/share/misc/magic /dev/null', 'ask', 'the same, first'],
 ];
 
 /**
@@ -3040,6 +3047,26 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
   ["a config blob, which isn't read", 'git config --blob HEAD:.gitmodules --list', 'ask', disk(repository('/w/p/.git'))],
   ["rg's -g, which reads the hidden files it picks", 'rg -g .env FAKE', 'ask', disk({ '/w/p/.env': 'TOKEN=FAKE', '/w/p/src/a.ts': '' })],
   ['the same, a glob with braces', "rg -g '*.{env,local}' FAKE", 'ask', disk({ '/w/p/src/.env.local': 'TOKEN=FAKE', '/w/p/src/a.ts': '' })],
+  ["an ignore file's !.env, which lets rg read it", 'rg FAKE .', 'ask', disk({ '/w/p/.env': 'TOKEN=FAKE', '/w/p/.ignore': '!.env\n' })],
+  ['the same, below', 'rg FAKE', 'ask', disk({ '/w/p/src/.env': 'TOKEN=FAKE', '/w/p/src/.rgignore': '!.env\n' })],
+  [
+    "the same, in the repository's excludes",
+    'rg FAKE .',
+    'ask',
+    disk({ '/w/p/.env': 'TOKEN=FAKE', '/w/p/.git/HEAD': 'ref: refs/heads/main\n', '/w/p/.git/info/exclude': '!.env\n' }),
+  ],
+  ['the same, written first', "printf '!.env\\n' > .rgignore && rg FAKE .", 'ask', disk({ '/w/p/.env': 'TOKEN=FAKE' })],
+  ['an ignore file that lets nothing in', 'rg FAKE .', 'allow', disk({ '/w/p/.env': 'TOKEN=FAKE', '/w/p/.ignore': 'dist\n' })],
+  [
+    'diff of a directory, which compares each file in it',
+    'diff -N . empty',
+    'ask',
+    disk({ '/w/p/.env': 'TOKEN=FAKE' }, {}, ['/w/p/empty']),
+  ],
+  ['the same, --from-file', 'diff --from-file=. -N empty', 'ask', disk({ '/w/p/.env': 'TOKEN=FAKE' }, {}, ['/w/p/empty'])],
+  ['diff --rec, an abbreviated --recursive', 'diff --rec -N sub empty', 'ask', disk({ '/w/p/sub/c/.env': 'T=1' }, {}, ['/w/p/empty'])],
+  ['diff of two files', 'diff a.txt b.txt', 'allow', disk({ '/w/p/.env': 'TOKEN=FAKE', '/w/p/a.txt': '', '/w/p/b.txt': '' })],
+  ['a magic directory, each file in it read', 'file -m keys /dev/null', 'ask', disk({ '/w/p/keys/id_rsa': 'K' })],
   [
     'git config --name-only, which prints a credential in a key',
     'git config --list --name-only',

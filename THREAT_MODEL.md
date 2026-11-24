@@ -195,9 +195,12 @@ execs kill the process, and so does any x32 system call.
   `--get-regexp`, `--name-only`, `remote -v`, `remote get-url`, `ls-remote --get-url`, `var -l`, a ref format's
   `remotename`) when the repository's, the user's or the system's holds one, and `config --blob`, whose config isn't
   read; without `fs`, those that print every entry (`config --list`, `--get-regexp`, `var -l`) are. A directory a
-  program reads whole (`grep -r`, `rg`, `diff -r`, `git grep --no-index`, `cp -rL`) is a secret read when its listing, past
+  program reads whole (`grep -r`, `rg`, `diff` of a directory, `git grep --no-index`, `cp -rL`, `file -m`) is a secret read when its listing, past
   `node_modules` and `.git/objects`, holds a file named as one, a symlink into one, or such a git config; rg's skips
-  hidden names without `--hidden`, `-uu` or a `-g` glob that picks files. One deeper than 16 levels or
+  hidden names without `--hidden`, `-uu`, a `-g` glob that picks files, or an ignore file it reads (`.ignore`,
+  `.rgignore`, `.gitignore`, the repository's and git's global excludes) with a `!` line, not known, or one the script
+  may have written. The files a list names (`sort --files0-from`, `md5sum -c`, `file -f`) are names only known at run
+  time. One deeper than 16 levels or
   wider than 20,000 directories may hold one. A glob is a secret read when its listings show it matching one, a
   symlink to one included. Without listings, only names count. `secrets:print` trusts that the programs a spec marks `copies` print what they read unchanged, and
   that output redirected to a file, piped into a program that doesn't copy it, or captured by a substitution doesn't

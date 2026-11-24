@@ -791,6 +791,13 @@ function reader(...options: (string | OptionSpec)[]): CommandSpec {
   return { abbreviations: true, positionals: 'read', effects: ['fs:read'], options: opts(...options) };
 }
 
+/** The files a list names (`sort --files0-from=list`, `md5sum -c sums`) are read too: which they are is only known at run time. */
+function listed(...names: string[]): (parsed: Parsed) => void {
+  return (parsed) => {
+    if (names.some((name) => parsed.options[name])) parsed.reads.push(dynamicArg('…', 'stdin', false, ''));
+  };
+}
+
 /**
  * grep and rg search the working directory for no path given: grep when recursive, rg always (its input, when that's a
  * pipe or a file, in its place). The first word is the pattern unless `-e` or `-f` gives one, or `--files` lists.
@@ -6761,18 +6768,30 @@ const programs: Record<string, CommandSpec> = {
   },
   // They copy what they read to their output whole (or only encoded): a secret they read, they print.
   'cat|less|more|nl|od|strings|tac|base64': { ...reader('-n', '-c', '-l', '-w', '-b', '-s', '-v', '-A', '-E', '-T'), copies: true },
-  'wc|stat|md5sum|sha1sum|sha224sum|sha256sum|sha384sum|sha512sum|b2sum|cksum|cmp|rev': reader(
-    '-n',
-    '-c',
-    '-l',
-    '-w',
-    '-b',
-    '-s',
-    '-v',
-    '-A',
-    '-E',
-    '-T',
-  ),
+  'stat|cmp|rev': reader('-n', '-c', '-l', '-w', '-b', '-s', '-v', '-A', '-E', '-T'),
+  wc: {
+    ...reader('-c --bytes', '-m --chars', '-l --lines', '-w --words', '-L --max-line-length', o('--files0-from=', { role: 'read' })),
+    finish: listed('--files0-from'),
+  },
+  // With --check, they read the files a list of sums names.
+  'md5sum|sha1sum|sha224sum|sha256sum|sha384sum|sha512sum|b2sum|cksum': {
+    ...reader(
+      '-c --check',
+      '-b --binary',
+      '-t --text',
+      '-z --zero',
+      '-w --warn',
+      '--tag',
+      '--untagged',
+      '--quiet',
+      '--status',
+      '--strict',
+      '--ignore-missing',
+      '-a= --algorithm=',
+      '-l= --length=',
+    ),
+    finish: listed('--check'),
+  },
   'bat|batcat': {
     ...reader(
       '-p --plain',
@@ -6800,6 +6819,12 @@ const programs: Record<string, CommandSpec> = {
       '-C --compile',
     ),
     finish(parsed) {
+      listed('--files-from')(parsed);
+      // The magic file may be a list of them, by `:` (`-m x:.env`).
+      for (const value of parsed.options['--magic-file'] ?? []) {
+        if (value !== true && value.kind === 'static' && value.value.includes(':'))
+          parsed.reads.push(...value.value.split(':').flatMap((path): Arg[] => (path === '' ? [] : [{ kind: 'static', value: path }])));
+      }
       // -C compiles the magic file into one named after it, in the working directory. An argument only known at run time
       // may be it (`xargs file`).
       if (!parsed.options['--compile'] && !parsed.maybeOptions) return;
@@ -6919,7 +6944,9 @@ const programs: Record<string, CommandSpec> = {
       '-V --version-sort',
       o('-o= --output=', { role: 'write', effects: ['fs:write'] }),
       o('--compress-program=', { effects: ['exec:arbitrary'] }),
+      o('--files0-from=', { role: 'read' }),
     ),
+    finish: listed('--files0-from'),
   },
   // util-linux's column takes no value with -d (`--table-noheadings`) or -L (`--keep-empty-lines`).
   column: reader('-s= --separator=', '-o= --output-separator=', '-c= --output-width=', '-N= --table-columns='),
