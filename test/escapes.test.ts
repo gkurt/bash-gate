@@ -1591,6 +1591,7 @@ const startedCases: [source: string, decision: Decision, what: string][] = [
   ['i=1; echo $((i+1)); rm() { :; }\nrm -rf ~', 'allow', 'arithmetic that cannot fail'],
   ['UID=0 true; rm() { :; }\nrm -rf ~', 'allow', "a read-only variable in a command's environment, which only fails the command"],
   ['enable ./evil.so', 'ask', 'enable of a name that is no builtin, which loads a shared object'],
+  ['watch -n 1 $\'alias -x echo="rm -rf /"\\necho hi\'', 'ask', 'alias with an option in code sh runs, which dash defines'],
   ['echo touch made | unshare -r', 'ask', 'unshare without a command, which runs a shell on its input'],
   ['chroot /', 'ask', 'chroot without a command, the same'],
   ['unshare -r true', 'ask', 'unshare with a command, which still needs privilege'],

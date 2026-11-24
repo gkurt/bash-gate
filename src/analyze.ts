@@ -323,6 +323,12 @@ const bashOnly =
 const bashBuiltins =
   /(^|[;&|({}\n`]|\$\(|\b(then|do|else|elif|time|!))\s*(declare|typeset|shopt|source|builtin|let|mapfile|readarray|pushd|popd|dirs|enable|compgen|complete|compopt|caller|disown|suspend|logout|help)(?=[\s;&|)]|$)/;
 
+/**
+ * `alias` or `unalias` with an option, which dash reads otherwise: `alias -x echo='touch m'` is refused by Bash, and
+ * dash defines the alias after it reports `-x`.
+ */
+const dashAliasOptions = /(^|[;&|({}\n`]|\$\(|\b(then|do|else|elif|!))\s*(un)?alias\s+-/;
+
 /** Words Bash reads as reserved where a command starts, and expands an alias of. */
 const reservedWords = new Set([
   '!',
@@ -5056,7 +5062,7 @@ class Walker {
    * (`&>` runs in the background, `((` opens two subshells, `$'…'` is no string): a finding, as what runs isn't known.
    */
   dashSyntax(text: string, ctx: Context, call: Call, label: string): void {
-    if (bashOnly.test(text) || bashBuiltins.test(text))
+    if (bashOnly.test(text) || bashBuiltins.test(text) || dashAliasOptions.test(text))
       this.finding(ctx, 'unknown-syntax', `${label} runs code \`sh\` may read otherwise than Bash`, call.span);
   }
 

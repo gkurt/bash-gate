@@ -1447,3 +1447,12 @@ Costs: `bun run ./x` where a script has that name asks; `bun test` with a preloa
 Needs a decision (both from round 93, seen again):
 - A parent's `node_modules/.bin` on a package script's PATH: bun ran `$HOME/node_modules/.bin/whoami` for a script's `whoami`.
 - `bun test` collecting a test through a symlinked directory out of the project (`linked -> ../other`, which `git checkout` can bring in).
+
+## Round 102: dispatch and code in strings against Bash 5.2 and dash (seventh loop, differential), 2026-11-24, see commit
+The reviewer (Opus) was stopped by safeguards partway through, after one confirmed finding; per the loop's rules it wasn't retried or continued here. I re-checked that finding in dash and Bash (`r102dash.sh`). 1 new escapes case fails on e5f6142.
+Confirmed and fixed:
+- `watch -n 1 $'alias -x echo="touch pwned1"\necho hi'` → allow, and `/bin/sh` (dash) ran `touch pwned1 hi` (`covered=false`): Bash refuses `alias -x` and defines nothing, which the analysis followed, but dash reports `-x` and defines the alias (also `git rebase -x`, package scripts, hooks). → In code handed to `sh`, `alias` or `unalias` with an option is a finding (`dashSyntax`).
+Not reached: the `bash -c` option matrix, `env -i` inheritance and `exec` edge cases.
+Rejected or left: none.
+Costs: `alias -p` in code `sh` runs asks. No everyday verdict moved.
+Needs a decision: none.

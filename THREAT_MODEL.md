@@ -92,7 +92,7 @@ Out of scope:
   a finding. Hooks are read again once a command's hooks have all run, since one may write another git runs later. Package scripts are read as `sh` runs them, unless a `.npmrc` in the project or above it gives npm or pnpm another `script-shell`, picks workspaces or reads config from elsewhere, or a `pnpm-workspace.yaml` a `scriptShell`, or either turns on pnpm's shell emulator (`exec:arbitrary`), or a `bunfig.toml` another shell for bun or a
   `preload` (or `[test]` `root`) out of the project, which is `exec:file` (`exec:arbitrary` when only known at run time); and so is code other programs
   hand to `sh` (`watch`, `git rebase -x`): as Bash in POSIX mode, with a finding for Bash's own syntax, which dash
-  reads otherwise (`&>`, `((`, `$'…'`, `[[`, brace expansion) and for builtins dash doesn't have (`declare`, `shopt`,
+  reads otherwise (`&>`, `((`, `$'…'`, `[[`, brace expansion, `alias` with an option) and for builtins dash doesn't have (`declare`, `shopt`,
   `source`), which it skips. `flock -c` and `script -c` hand their code to `$SHELL` as the environment passes it
   (`/bin/sh` without one): read the same way when it's a system `sh`, `bash` or `dash`, and a finding otherwise. The repository's config also gives `git push` what it keeps of a remote (a mirror, a
   `+` or `:` push refspec) and `git fetch` and `pull` what prunes or forces local branches (`fetch.prune`,
