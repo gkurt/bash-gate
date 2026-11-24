@@ -1486,3 +1486,20 @@ Not reached: jq, yq and tree aren't installed (their specs agreed statically).
 Rejected or left: the same reads without `fs` (`diff -N . empty`, a written `.ignore`) stay `allow`, as `grep -r x .` does: without listings, only names count (THREAT_MODEL).
 Costs: `diff` of a directory holding a secret, and rg beside an ignore file with a `!` line, ask with `fs`. No everyday verdict moved.
 Needs a decision: none.
+
+## Summary: rounds 96–104 and runs K–M (seventh loop), 2026-11-24
+Twelve entries: rounds 96–104 (round 102, dispatch and code in strings, stopped by safeguards after one finding and not retried), and runs K, L and M. Commits on main: 223da59 (97, run K), 14d8718 (96), 31e7f96 (98), ad36525 (99), 1226847 (run L), 783de63 (101), e5f6142 (100), a505237 (102), d5a7d82 (103), ce6a871 (run M), aaff99d (104), and the commit that carries this summary.
+What they fixed:
+- Specs: tar, rsync, curl, wget, zip, cp and dd; tsc, bun build, ESLint and Prettier; sort, wc, the sums, file and diff.
+- Recursive reads: a recursive cp writing through the destination's symlinks; `cp -rL`, `diff` of a directory, `file -m`, and rg let into hidden files by an ignore file.
+- Words: a quoted `${…}` through `!` or holding `@`; secret globs with `**`, ranges and backups; `$$` before a quote in braces; line continuations in backquotes.
+- Shell state: a line cut short by an expansion that may fail, Bash's read-only variables, `enable` of a name no builtin has, and dash's `alias -x`.
+- Policy: rule options in every spelling and reading, and programs with no spec as maybe writing, printing and running; PATH homes such as `~/go`.
+- Package scripts: bun's `--parallel`/`--sequential`, paths and `-`, `--changed`/`--staged`, and bunfig preloads out of the project.
+- Tracer: a tilde word covering its expansion, and dash as a shell.
+The runs found three generator or analysis mismatches (K: none; L: two; M: one), each fixed with a script in `test/scripts.ts`; the sweeps found none.
+Open decisions:
+- Round 87: tracked secret files that `git diff`, `show`, `log -p` and `grep` print.
+- Rounds 93 and 100: a `node_modules/.bin` above the project on a package script's PATH (recommendation: `exec:file` outside the project and the workspace root).
+- Rounds 93 and 100: a symlink out of the project among the files a test runner collects.
+- Round 99: `tsc -p .` emitting beside imports from outside the project, which would move the everyday `npm run build` and `bun run build` from allow to ask.
