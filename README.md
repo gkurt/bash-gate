@@ -483,7 +483,11 @@ bun run checks   # tsc, then bun test
   scripts `npm pack` and `npm version` run are walked too, with the commit `npm version` makes (its hooks run): a workspace's (`--filter`, `-r`, `-w`) aren't followed, nor
   those bun runs in its own shell (`--shell=bun`, or a `bunfig.toml` `[run] shell` other than `"system"`: `exec:arbitrary`), nor npm's and pnpm's when a `.npmrc` in the project or above it (read as npm's ini reads it) names another
   `script-shell`, picks workspaces or reads config from elsewhere (`userconfig`, `globalconfig`), or pnpm's `pnpm-workspace.yaml` a `scriptShell` (that program is `exec:file`, or `exec:arbitrary` when it comes from the environment, a key spelled with `${…}` or a YAML escape) or turns on its shell emulator (`exec:arbitrary`), and with no package.json there, one above it may be used, which is
-  an `exec-config` finding. `node-options` (`nodeOptions`) that may load code is `exec:file`, and `npm start` with no start script runs `node server.js`. cargo's build scripts, aliases and `rustc-wrapper` are project code that isn't read.
+  an `exec-config` finding. `node-options` (`nodeOptions`) that may load code is `exec:file`, and so is a `bunfig.toml`
+  `preload` (or `[test]` `root`) leading out of the project; `npm start` with no start script runs `node server.js`.
+  `bun run --parallel` and `--sequential` run each name or glob as a script, pnpm a `/regex/` every script it matches,
+  and `bun run` of a path (`./x`, `../x`) or `-` runs the file or its input before a script of that name. bun's
+  `--changed` and `--staged` run git, whose config and hooks are followed. cargo's build scripts, aliases and `rustc-wrapper` are project code that isn't read.
 - **`network:read` trusts the remote.** A fetch goes where the repository's config says, and tells that host which
   refs it asked for and which commits it has; gh's reads send their arguments (a search, a branch name) to the host gh
   is signed in to. Neither sends file contents, but both are a way to pass a few words to a host that was set up

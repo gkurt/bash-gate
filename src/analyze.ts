@@ -518,7 +518,7 @@ const gitConfigFile =
  * and `pnpx ` to `bun x `, as text (in a quoted word too), but not after a word character, `=` or `-`.
  */
 function bunRewritten(script: string): string {
-  return script.replaceAll(/(^|[^\w=-])(?:npm|yarn|pnpm) run /g, '$1bun run ').replaceAll(/(^|[^\w=-])p?npx /g, '$1bun x ');
+  return script.replaceAll(/(^|[^\w=-])(?:npm|yarn|pnpm) run /g, '$1bun run ').replaceAll(/(^|[^\w=-])(?:p?npx|pnpm dlx) /g, '$1bun x ');
 }
 
 /** One part of a glob as a regular expression, its wildcards matching a leading dot too. */
@@ -818,7 +818,7 @@ function writeKind(program: string): 'none' | 'contents' | 'links' {
 
 /** Git subcommands (by canonical name) that may rewrite files in the work tree. */
 const gitWritesTree =
-  /^(checkout|switch|restore|reset|merge|rebase|cherry-pick|revert|pull|apply|am|mv|clean|submodule|filter-branch|gc|sparse-checkout|lfs|bisect( \S+)?|stash( (push|save|pop|apply|branch))?)$/;
+  /^(checkout|switch|restore|reset|merge|rebase|cherry-pick|revert|pull|apply|am|mv|clean|submodule|filter-branch|gc|sparse-checkout|lfs|read-tree|checkout-index|merge-file|bisect( \S+)?|stash( (push|save|pop|apply|branch))?)$/;
 
 /** What leaves the index's entries as they are (`status` only refreshes what it knows of the files). */
 const gitKeepsIndex =
@@ -883,6 +883,39 @@ function writesUnknown(program: string, parsed: Parsed, followed: boolean): bool
   }
   if (project) return 'project';
   return effects.has('exec:project') && !followed;
+}
+
+/**
+ * The scripts a command names more than one of: each name or glob `bun run --parallel|--sequential` is given, or what a
+ * pnpm `/regex/` name matches. `undefined` for a command that names one; `null` when which isn't known, or words would be
+ * appended to them.
+ */
+function chosenScripts(
+  program: string,
+  parsed: Parsed,
+  given: Arg | undefined,
+  scripts: Record<string, unknown>,
+  appended: boolean,
+): string[] | null | undefined {
+  const names = Object.keys(scripts);
+  if (program === 'bun' && parsed.subcommands[0] === 'run' && (parsed.options['--parallel'] || parsed.options['--sequential'])) {
+    const chosen: string[] = [];
+    for (const arg of parsed.positionals) {
+      if (arg.kind !== 'static') return null;
+      const glob = new RegExp(`^${escapeRegExp(arg.value).replaceAll('\\*', '.*')}$`, 's');
+      chosen.push(...(arg.value.includes('*') ? names.filter((name) => glob.test(name)) : [arg.value]));
+    }
+    return chosen.every((name) => typeof scripts[name] === 'string') ? chosen : null;
+  }
+  const pattern = program === 'pnpm' && given?.kind === 'static' ? /^\/(.+)\/$/s.exec(given.value)?.[1] : undefined;
+  if (pattern === undefined) return undefined;
+  if (appended) return null;
+  try {
+    const regex = new RegExp(pattern);
+    return names.filter((name) => regex.test(name));
+  } catch {
+    return null;
+  }
 }
 
 /** Programs that run package.json scripts, by the options that run another package's scripts instead. */
@@ -4607,7 +4640,16 @@ class Walker {
     const verifies = program === 'pnpm' && (verb === undefined ? given !== undefined : /^(run|test|start|restart|stop|exec)$/.test(verb));
     const installs = verifies && this.files !== undefined && cwd !== undefined && this.pnpmInstalls(cwd, ctx, call);
     if (installs) parsed.effects.add('network').add('fs:write');
+    // bunfig's `preload` (and `[test]`'s `root`) leading out of the project is another's code bun loads first.
+    if (program === 'bun' && this.files && cwd && verb !== 'install' && this.bunfigLoadsOutside(cwd, verb === 'test', ctx, call))
+      parsed.effects.add('exec:file');
     if (names.length === 0 || (program === 'bun' && verb === 'test')) return unfollowed;
+    // bun runs a path (`./x`, `../x`, `/x`) as a file before a script of that name, and `-` as code from its input.
+    if (program === 'bun' && given?.kind === 'static' && /^(\.{0,2}\/|-$)/.test(given.value)) {
+      parsed.effects.add(given.value === '-' ? 'exec:arbitrary' : 'exec:file');
+      if (given.value !== '-') parsed.reads.push(given);
+      return unfollowed;
+    }
     // The words after the name are appended to the script, quoted: they're not the project's, and change what it runs
     // (`npm test -- --config /tmp/x.ts`). Where the script isn't walked with them, they may make it run anything.
     const words = given ? parsed.positionals.slice(1) : parsed.positionals;
@@ -4637,6 +4679,21 @@ class Walker {
     if (!this.scriptShell(program, cwd, parsed, ctx, call)) return unfollowed;
     if (extra.some((arg) => arg.kind !== 'static')) return unwalked();
     const appended = extra.map((arg) => ` '${(arg as Extract<Arg, { kind: 'static' }>).value.replaceAll("'", "'\\''")}'`).join('');
+    // `bun run --parallel|--sequential` runs each name or glob as a script of its own, and pnpm every script a
+    // `/regex/` name matches.
+    const chosen = chosenScripts(program, parsed, given, scripts, extra.length > 0);
+    if (chosen === null) {
+      parsed.effects.add('exec:arbitrary');
+      return unfollowed;
+    }
+    if (chosen !== undefined) {
+      parsed.nested = [];
+      const each = chosen.flatMap((one) => [`pre${one}`, one, `post${one}`]);
+      return {
+        run: each.flatMap((one): [string, string][] => (typeof scripts[one] === 'string' ? [[one, scripts[one]]] : [])),
+        followed: true,
+      };
+    }
     const [name] = names;
     if (given && scripts[name!] === undefined) {
       // npm's own `env` and `restart`, for a project that doesn't define them.
@@ -4784,6 +4841,39 @@ class Walker {
    * `[run] shell` to anything but `"system"`. A mention of a shell elsewhere in it, or an escape that may spell one in
    * a key, may set it too.
    */
+  /**
+   * Whether `bunfig.toml` in `cwd` has bun preload code from outside the project, or (`test`) look for tests there: a
+   * `preload` or `[test]` `root` path that's absolute, under `~` or leads up. One that can't be read may.
+   */
+  bunfigLoadsOutside(cwd: string, test: boolean, ctx: Context, call: Call): boolean {
+    const path = `${cwd}/bunfig.toml`;
+    if (this.files!.readFile(path) === null && this.changed(path, ctx, 'contents') === false) return false;
+    const text = this.read(path, ctx, call);
+    if (text === undefined || /\\[uU]/.test(text)) return true;
+    let section = '';
+    let open = false;
+    for (const line of text.split(/\r?\n/)) {
+      const header = /^\s*\[\s*([^\]]*?)\s*\]/.exec(line);
+      if (header && !open) {
+        section = header[1]!.replace(/["']/g, '').toLowerCase();
+        continue;
+      }
+      const key = /^\s*["']?([\w.-]+)["']?\s*=/.exec(line)?.[1]?.toLowerCase();
+      if (key !== undefined) open = false;
+      const loads =
+        open ||
+        (key !== undefined &&
+          (key === 'preload' || key === 'test.preload' || (test && (key === 'root' || key === 'test.root'))) &&
+          (section === '' || (section === 'test' && test)));
+      if (!loads) continue;
+      // An array may go on over lines.
+      open = (line.match(/\[/g)?.length ?? 0) > (line.match(/]/g)?.length ?? 0) || (open && !line.includes(']'));
+      if ([...line.matchAll(/["']([^"']*)["']/g)].some(([, value]) => /^(\/|~|\.\.(\/|$))|\/\.\.(\/|$)|^[A-Za-z]:/.test(value!)))
+        return true;
+    }
+    return false;
+  }
+
   bunSystemShell(cwd: string, ctx: Context, call: Call): boolean {
     const path = `${cwd}/bunfig.toml`;
     if (this.files!.readFile(path) === null && this.changed(path, ctx, 'contents') === false) return true;

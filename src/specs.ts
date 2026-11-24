@@ -125,6 +125,12 @@ function interpreter(options: OptionSpec[]): CommandSpec {
 
 const inline = (spellings: string) => o(spellings, { effects: ['exec:arbitrary'] });
 
+/** bun's `--changed` and `--staged` ask git what changed: git runs in the repository, with its config and hooks. */
+function asksGit(parsed: Parsed, ...commands: string[]): void {
+  for (const command of commands)
+    parsed.nested.push({ argv: ['git', ...command.split(' ')].map((value): Arg => ({ kind: 'static', value })), open: false });
+}
+
 /** A word a package manager runs as a file rather than a script: a path, or a JavaScript or TypeScript file. */
 const scriptFile = /[\\/]|^\.|\.[cm]?[jt]sx?$|\.(json|toml|wasm|sh)$/i;
 
@@ -5498,6 +5504,7 @@ const programs: Record<string, CommandSpec> = {
             parsed,
             parsed.positionals.filter((arg) => arg.kind !== 'static' || /^[.~]|\//.test(arg.value)),
           );
+          if (given(parsed, '--changed')) asksGit(parsed, 'diff --name-only HEAD --', 'ls-files --others --exclude-standard --full-name');
         },
       },
       // A script of the same name runs in place of these.
@@ -5534,6 +5541,10 @@ const programs: Record<string, CommandSpec> = {
           '-h --help',
         ),
         effects: ['exec:project', 'fs:write'],
+        finish(parsed) {
+          if (given(parsed, '--staged')) asksGit(parsed, 'diff -z --cached --name-only');
+          if (given(parsed, '--changed')) asksGit(parsed, 'diff --name-only HEAD --', 'ls-files --others --exclude-standard --full-name');
+        },
       },
       'build|bun': {
         // `-e` is --external here, ahead of the runtime's --eval.

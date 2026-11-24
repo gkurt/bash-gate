@@ -1431,3 +1431,19 @@ Confirmed and fixed:
 Rejected or left: none.
 Costs: an `effects` or `outputs` rule now only may match an unspecified program (under `recommended`, its ask rule on effects may match one); `gh`, `npm` and `cargo` with an unknown first word may match their deny rules; `terraform $x …` has `exec:file`. Two expectations changed: `gh frob` may match `deny('gh pr merge')` (match.test), and a terraform dry run's shape shows `--chdir=<v>` (analyze.test and README). No everyday verdict moved.
 Needs a decision: none.
+
+## Round 100: package scripts and project files against bun 1.4.5 and git 2.54 (seventh loop, differential), 2026-11-24, see commit
+The reviewer (Opus) built sandbox projects and ran bun and git in WSL against `~/sp --fs` (npm, pnpm and yarn aren't installed). I re-ran `--sequential` and a path before a script (`r100check.sh`). 9 new project cases fail on 783de63.
+Confirmed and fixed:
+- `bun run --sequential lint b` (and `--parallel lint "*"`, `a "c:*"`) → allow, with `b` (`cat $HOME/.ssh/id_rsa`) running unseen: only the first name was a script, the rest its arguments. → Each name or glob is a script of its own (`chosenScripts`).
+- `bun run ../c.ts` (also `/abs/c.ts`, `../s.sh`) → allow when a script has that name, but bun ran the file outside the project; `echo … | bun run -` with a `-` script ran its input. → A path or `-` is the file (`exec:file`) or the input (`exec:arbitrary`).
+- `bun test --changed`, `bun fmt --staged` and `--changed` → allow in a repository with `core.fsmonitor`, which git ran 2–4 times. → They run `git diff` and `git ls-files`, whose config and hooks are followed.
+- `bun test` with `bunfig.toml` `[test] preload = ["../outside.ts"]` or `root = "../other"` → allow, running the file outside. → A `preload` or `[test]` `root` leading out of the project is `exec:file`, as `.npmrc`'s `node-options` is.
+- Not run (pnpm isn't installed), fixed as documented: `pnpm run "/^b$/"` runs every script the regex matches; it walked none.
+- Minor: bun's rewrite of `pnpm dlx ` to `bun x ` is walked; `git read-tree`, `checkout-index` and `merge-file` rewrite the work tree (a script after them was walked as it was before).
+Agreeing: pre and post scripts, the system shell, argument quoting, where bunfig is read, bun's value options but `-c` (read as a config, the safe side), `core.hooksPath` in every form tried, about 50 everyday git commands' hooks, `--no-verify` spellings, and writing a project file then running what reads it.
+Rejected or left: `bun run -c X` (bun runs X as a script; read as a config, which asks).
+Costs: `bun run ./x` where a script has that name asks; `bun test` with a preload outside the project asks. No everyday verdict moved.
+Needs a decision (both from round 93, seen again):
+- A parent's `node_modules/.bin` on a package script's PATH: bun ran `$HOME/node_modules/.bin/whoami` for a script's `whoami`.
+- `bun test` collecting a test through a symlinked directory out of the project (`linked -> ../other`, which `git checkout` can bring in).

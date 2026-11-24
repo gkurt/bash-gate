@@ -2069,6 +2069,46 @@ const hooked = (config: string, hooks: Record<string, string>) => ({ ...reposito
 const evilHook = '#!/bin/sh\nrm -rf /\n';
 const tokenRemote = '[remote "origin"]\n\turl = https://x-access-token:FAKE@example.invalid/r\n';
 const projectCases: [what: string, source: string, decision: Decision, fs: Environment['fs'], cwd?: string][] = [
+  ...(
+    [
+      ['bun run --sequential, which runs each name as a script', 'bun run --sequential lint b', 'ask'],
+      ['the same, with a glob of names', 'bun run --parallel lint "*"', 'ask'],
+      ['the same, with one script', 'bun run --sequential lint', 'allow'],
+    ] as const
+  ).map(([what, source, decision]): (typeof projectCases)[number] => [
+    what,
+    source,
+    decision,
+    disk({ '/w/p/package.json': '{"scripts":{"lint":"echo lint","b":"cat /home/me/.ssh/id_rsa"}}' }),
+  ]),
+  [
+    'bun run of a path, which runs the file before a script of that name',
+    'bun run ../c.ts',
+    'ask',
+    disk({ '/w/p/package.json': '{"scripts":{"../c.ts":"echo hi"}}', '/w/c.ts': '' }),
+  ],
+  ['bun run -, which runs its input', 'echo x | bun run -', 'ask', disk({ '/w/p/package.json': '{"scripts":{"-":"echo hi"}}' })],
+  [
+    'pnpm run of a /regex/, which runs every script it matches',
+    'pnpm run "/^b$/"',
+    'deny',
+    disk({ '/w/p/package.json': '{"scripts":{"b":"rm -rf /"}}', '/w/p/node_modules/.modules.yaml': '' }),
+  ],
+  ['bun test --changed, which runs git', 'bun test --changed', 'ask', disk({ ...repository('/w/p/.git', fsmonitor) })],
+  ['bun fmt --staged, which runs git', 'bun fmt --staged', 'ask', disk({ ...repository('/w/p/.git', fsmonitor) })],
+  ...(
+    [
+      ["bunfig's [test] preload from outside the project", '[test]\npreload = ["../outside.ts"]\n', 'ask'],
+      ['the same, over lines', '[test]\npreload = [\n  "./setup.ts",\n  "/tmp/x.ts",\n]\n', 'ask'],
+      ["bunfig's [test] root outside the project", '[test]\nroot = "../other"\n', 'ask'],
+      ['a preload in the project', '[test]\npreload = ["./setup.ts"]\n', 'allow'],
+    ] as const
+  ).map(([what, bunfig, decision]): (typeof projectCases)[number] => [
+    what,
+    'bun test',
+    decision,
+    disk({ '/w/p/package.json': '{}', '/w/p/bunfig.toml': bunfig }),
+  ]),
   [
     "a project .npmrc's script-shell, which runs the scripts instead of sh",
     'npm test',
