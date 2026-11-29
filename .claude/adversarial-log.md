@@ -1776,3 +1776,25 @@ Rejected or left:
 - A repository with a submodule asks on every git command (`core.worktree` in `.git/modules/<name>/config` is a key that runs code); a hook that does `exec ./scripts/check.sh` asks; husky at a monorepo's root asks from a package's directory. Each is a cost already known.
 Needs a decision:
 - `bun run test` ran `node_modules/.bin/tsc` from a directory above the project, under allow: bun (and npm) look in every parent's `node_modules/.bin`. This is rounds 93 and 100's open decision seen again. New here: husky 9.1 writes `export PATH="node_modules/.bin:$PATH"`, a relative entry, so a hook that changes directory, or one run at a monorepo's root when the agent starts in a package, runs `node_modules/.bin/<name>` outside the start. My recommendation: as for cargo, `exec:file` when a `node_modules/.bin` exists above the start, which asks in every monorepo package: the cost to weigh.
+
+## Differential run R: the generated tests and sweeps at nightly counts on 669b4d2, 2026-11-29, see commit
+`BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000 PROPERTY_RUNS=20000 METAMORPHIC_RUNS=20000` and the three sweeps (aliases 30000, words 50000, state 10000). Two mutated scripts ran what wasn't predicted; neither is from this loop's changes. I re-ran both in Bash 5.2 (`runR-confirm.sh`, `runR2.sh`, `runR3.sh`).
+Confirmed and fixed:
+- `s=.env; cat {$\` + newline + `,}s` → allow with `argv=["cat","$s","s"]`, and Bash read `.env`: the lines are joined before braces are expanded, which make `$s`. The finding for a `$` before a line continuation looked only at words without parts. → At a word with braces too.
+- `export SECONDS; SECONDS='a[$(cat sec)]'` → allow, and Bash ran `cat sec` (seed 672714839): `SECONDS` has the integer attribute, and takes text as it is only until a builtin has named it (`export`, `declare`, `declare -p`, `local -x`, `SECONDS=1 true`). `RANDOM`, `SRANDOM`, `HISTCMD` and `OPTIND` were integers already. → `SECONDS` starts as a variable that may be an integer.
+Rejected or left: one alias-sweep mismatch on seed 24689 (`time a b time` against `a b time`) that two re-runs of the seed and three other seeds didn't show again; the harness's background log, as in run O.
+Costs: `SECONDS=$x` with a value only known at run time asks; `SECONDS=0` and `SECONDS=$((n+1))` are allowed. No everyday verdict moved.
+The run after both fixes: all generated tests pass, and the sweeps on seed 9629 have 0 mismatches and 0 uncovered.
+
+## Summary: rounds 115–122 and runs Q–R (ninth loop), 2026-11-29
+Commits: 1f1c018 (round 118), f83dcd6 (rounds 117 and 116), 669b4d2 (rounds 122 and 120), and this one (run R).
+- Fixed: paths a program names after `-C`, and the writes of git clone, init, branch, tag, gawk `-i inplace`, curl `-O`, wget and cargo login (118); the word after a long option cut short (117); a path after any colon of a git revision, and `environ` from under `/proc` (116); allow rules by first operands after an option, deny rules with words between, writes hidden in a word only known at run time, cargo workspace spellings, `.vscode/mcp.json` (122); awk's words after its program (120); a `$` in braces across a line, and `SECONDS` as an integer (run R).
+- Nothing found: the wrappers' option tables (115), command lookup (119), run Q.
+Needs a decision, still open:
+- Round 87: tracked secrets printed by `git diff`, `show`, `log -p` and `grep`.
+- Rounds 93, 100 and 121: `node_modules/.bin` above the project (bun and npm look in every parent), husky 9.1's relative PATH entry, and symlinked test directories.
+- Round 99: `tsc -p .`.
+- Round 114: how strict the tracer is after an approved ask, and recording `exec -a`'s name and a quoted tilde.
+- Round 116: more names for secret variables (`DATABASE_URL`, `*_DSN`, `*_PASS`, `*_CONNECTION_STRING`, `*_WEBHOOK_URL`, `*_KEY_BASE64`, `*_JWT`). Recommended: add.
+- Round 118: package managers' removals as `fs:delete`. Recommended: leave.
+- Round 122: whether an allow rule on first operands wants all of them (`allow('make test')` allows `make test install`), and whether `args` globs are placed under `-C`.

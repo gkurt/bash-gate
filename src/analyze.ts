@@ -769,8 +769,8 @@ export function analyze(source: string, environment: Environment = {}): Analysis
       maybeExportedFunctions: new Set(),
       disabled: new Set(),
       maybeDisabled: new Set(),
-      integers: new Set(startingIntegers),
-      maybeIntegers: new Set(),
+      integers: new Set([...startingIntegers, ...startingMaybeIntegers]),
+      maybeIntegers: new Set(startingMaybeIntegers),
       frames: [],
       cases: new Map(),
       cwd: given,
@@ -1782,6 +1782,8 @@ class Walker {
       // In a `${…}` too, past quotes: `"${u:-"$"\`, a newline and `(ls)"}"` runs `ls`.
       if (
         ((node.type === 'Literal' || (node.type === 'Word' && !node.parts)) && /\$\\\n/.test(node.text)) ||
+        // In braces too, whose alternatives are joined before variables are read: `{$\`, a newline and `,}s` is `$s`.
+        (node.type === 'Word' && node.text.includes('{') && /\$\\\n/.test(node.text)) ||
         (node.type === 'ParameterExpansion' && /\$["']*\\\n/.test(node.text))
       ) {
         const where = this.span(ctx, node.pos, node.end);
@@ -6230,6 +6232,11 @@ const computed = new Map<string, Value>([
 ]);
 /** Variables Bash starts with the integer attribute: what's assigned to one is evaluated as arithmetic. */
 const startingIntegers = ['RANDOM', 'SRANDOM', 'OPTIND', 'HISTCMD', 'BASHPID'];
+/**
+ * SECONDS has the attribute too, and takes text as it is only until a builtin has named it: after `export SECONDS`,
+ * `declare SECONDS` or `SECONDS=1 true`, what it's assigned is evaluated.
+ */
+const startingMaybeIntegers = ['SECONDS'];
 
 /**
  * Whether `flock -c` and `script -c` run their code with a system sh: they take `$SHELL` from the environment they're
@@ -6852,9 +6859,9 @@ function freshState(cwd: string | undefined): State {
     maybeExportedFunctions: new Set(),
     disabled: new Set(),
     maybeDisabled: new Set(),
-    integers: new Set(startingIntegers),
+    integers: new Set([...startingIntegers, ...startingMaybeIntegers]),
     frozen: new Map(),
-    maybeIntegers: new Set(),
+    maybeIntegers: new Set(startingMaybeIntegers),
     frames: [],
     cases: new Map(),
     cwd,

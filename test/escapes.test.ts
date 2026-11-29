@@ -294,6 +294,9 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ],
   ['echo "${u:-$$"""$"("rm -rf /)"}"', 'deny', 'the same after $$, the PID, which no $"…" starts in'],
   ['echo "${u:-"$"\\\n("rm -rf /)"}"', 'ask', 'a quoted $ in an expansion, joined to ( across a line'],
+  ['s=.env; cat {$\\\n,}s', 'ask', 'a $ in braces, joined to a name across a line and an alternative'],
+  ["export SECONDS; SECONDS='a[$(rm -rf /)]'", 'deny', 'SECONDS, an integer whose text is evaluated once a builtin has named it'],
+  ['SECONDS=0; sleep 1; echo $SECONDS', 'allow', 'SECONDS set to a number'],
   ['cat <(sort y)\\\n.env', 'ask', 'a process substitution joined to the next line, one word to Bash'],
   ['echo <(sort y)\\\nx', 'ask', 'the same, read as a word the parser cut'],
   [
