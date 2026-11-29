@@ -51,7 +51,12 @@ settings when checked out or merged, as any of the project's files do, and that'
 Project code is the code of the project where the script starts (`cwd`), at its real path. Run from anywhere else (`cd .. && npm test`,
 `npm --prefix /tmp/x test`, `git -C /tmp/x commit`, and git with any command there: its config may run code), or given files from elsewhere to run or to find configuration
 beside (`bun test /tmp/x.test.ts`, `eslint ../other`), it's `exec:file`; so is project code run under a symlink the
-script may have put there, or under a work tree git rewrote. The words after a package script's name are appended to
+script may have put there, or under a work tree git rewrote. So is a cargo command, with `fs`, when a directory above
+where the script starts holds configuration cargo or rustup takes from there: a `.cargo/config.toml` (or `config`),
+whose wrapper, runner and aliases run programs, a `rust-toolchain` or `rust-toolchain.toml`, whose `path` is the cargo
+that runs, or a `Cargo.toml` with a `[workspace]`, whose members, patches and target directory are the build's (or the
+project's manifest names its workspace root). `$CARGO_HOME`'s own config under HOME is the user's, as `~/.gitconfig`
+is; a file the filesystem can't answer for counts as there. Without `fs` it isn't looked for. The words after a package script's name are appended to
 it: they're walked with it, and without `fs` they make it `exec:arbitrary`. What the project holds is its own, whoever
 put it there: code the analysis doesn't read (a `build.rs`, a `vitest.config.ts`) is trusted as it is when it runs,
 including what the script writes or copies into the project before (`cp /tmp/x.test.ts . && bun test`). A policy

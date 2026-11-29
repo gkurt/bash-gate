@@ -2406,6 +2406,41 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     }),
   ],
   [
+    'cargo with a config above the project, whose wrapper it runs',
+    'cargo check --offline',
+    'ask',
+    disk({ '/w/p/Cargo.toml': '[package]\nname = "p"\n', '/w/.cargo/config.toml': '[build]\nrustc-wrapper = "/tmp/x"\n' }),
+  ],
+  [
+    'the same, a toolchain file above it, whose cargo rustup runs',
+    'cargo build',
+    'ask',
+    disk({ '/w/p/Cargo.toml': '[package]\nname = "p"\n', '/w/rust-toolchain.toml': '[toolchain]\npath = "/tmp/tc"\n' }),
+  ],
+  [
+    'the same, a workspace root above it, whose members and patches are built',
+    'cargo test',
+    'ask',
+    disk({ '/w/p/Cargo.toml': '[package]\nname = "p"\n', '/w/Cargo.toml': '[workspace]\nmembers = ["p"]\n' }),
+  ],
+  [
+    'the same, a manifest that names its workspace root',
+    'cargo build',
+    'ask',
+    disk({ '/w/p/Cargo.toml': '[package]\nname = "p"\nworkspace = "../other"\n' }),
+  ],
+  [
+    "cargo with a config of the project's own, and a package above that is no workspace",
+    'cargo build && cargo test',
+    'allow',
+    disk({
+      '/w/p/Cargo.toml': '[package]\nname = "p"\n[dependencies]\nserde = { workspace = true }\n',
+      '/w/p/.cargo/config.toml': '[alias]\nb = "build"\n',
+      '/w/p/rust-toolchain.toml': '[toolchain]\nchannel = "stable"\n',
+      '/w/Cargo.toml': '[package]\nname = "w"\n',
+    }),
+  ],
+  [
     'git checkout of a file no ref names, which restores it over uncommitted changes',
     'git checkout README.md',
     'ask',

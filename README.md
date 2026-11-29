@@ -492,7 +492,7 @@ bun run checks   # tsc, then bun test
   `preload` (or `[test]` `root`) leading out of the project; `npm start` with no start script runs `node server.js`.
   `bun run --parallel` and `--sequential` run each name or glob as a script, pnpm a `/regex/` every script it matches,
   and `bun run` of a path (`./x`, `../x`) or `-` runs the file or its input before a script of that name. bun's
-  `--changed` and `--staged` run git, whose config and hooks are followed. cargo's build scripts, aliases and `rustc-wrapper` are project code that isn't read.
+  `--changed` and `--staged` run git, whose config and hooks are followed. cargo's build scripts, aliases and `rustc-wrapper` are project code that isn't read; a `.cargo/config.toml`, a `rust-toolchain` file or a workspace root's `Cargo.toml` in a directory above where the script starts isn't the project's, and makes a cargo command `exec:file`.
 - **`network:read` trusts the remote.** A fetch goes where the repository's config says, and tells that host which
   refs it asked for and which commits it has; gh's reads send their arguments (a search, a branch name) to the host gh
   is signed in to. Neither sends file contents, but both are a way to pass a few words to a host that was set up

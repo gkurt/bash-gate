@@ -1680,3 +1680,8 @@ Open decisions:
 - Round 111: `git switch` overwriting and deleting ignored files the other branch tracks (moves the everyday `git switch main`). Recommendation: leave it and say so in THREAT_MODEL.
 - Round 113: `.vscode/tasks.json` and `.vscode/settings.json` written under allow. Recommendation: ask, as for the agent's own settings.
 - Round 114: what `enforce` refuses after an approved ask (`#!`-less scripts under a wrapper, a failed `PATH` try, code `BASH_ENV` runs), and recording `exec -a`'s name and a quoted tilde on the invocation.
+
+## Decided: round 108's cargo configuration above the project, 2026-11-29, see commit
+The user chose the recommendation. With `fs`, a cargo command has `exec:file` when a directory above where the script starts holds a `.cargo/config.toml` or `config` (but HOME's, which is `$CARGO_HOME`'s own), a `rust-toolchain` or `rust-toolchain.toml`, or a `Cargo.toml` with a `[workspace]`, or when the manifest where cargo runs names its workspace root (`workspace = "…"`). A file the filesystem can't answer for counts as there; one only project code may have written doesn't, as all project code does is its own. Checked against cargo 1.88 in a sandbox (`cargoabove.sh`): with `work/.cargo/config.toml` naming a wrapper outside, `cargo check --offline` in `work/proj` ran the wrapper and now asks; the same crate with nothing above is allowed. 5 new project cases fail on e0083ab.
+Costs: every cargo command asks in a harness started inside a workspace member, or under a directory with a `.cargo/config.toml` or toolchain file; with a snapshot filesystem, until it answers for those paths above the start (they're in the analysis's needs). No everyday verdict moved (those run without `fs`).
+Still open from round 108: nothing.

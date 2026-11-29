@@ -692,7 +692,14 @@ describe('invocations', () => {
 
   test('project code is where the script starts, really: a symlink under it may lead out', () => {
     const fs = snapshot({
-      files: { '/repo/package.json': '{}', '/tmp/x/package.json': '{}' },
+      files: {
+        '/repo/package.json': '{}',
+        '/tmp/x/package.json': '{}',
+        // Nothing of cargo's above the project.
+        ...Object.fromEntries(
+          ['rust-toolchain', 'rust-toolchain.toml', '.cargo/config.toml', '.cargo/config', 'Cargo.toml'].map((name) => [`/${name}`, null]),
+        ),
+      },
       realpaths: { '/repo': '/repo', '/repo/sub': '/repo/sub', '/repo/link': '/tmp/x', '/tmp/x': '/tmp/x' },
     });
     const effects = (source: string) => analyze(source, { cwd: '/repo', fs }).invocations.at(-1)!.effects;

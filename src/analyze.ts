@@ -3665,6 +3665,7 @@ class Walker {
       parsed.effects.add('exec:file');
       parsed.reads.push(arg);
     }
+    if (program === 'cargo' && this.configuredAbove(cwd, ctx, call)) parsed.effects.add('exec:file');
     // Which package.json scripts it runs, known before it's recorded: a name no script has is a file or a command.
     const scripts = packageManagers.has(program) ? this.packageScripts(program, cwd, parsed, ctx, call) : undefined;
     // `git checkout WORD` restores the file or directory WORD, over uncommitted changes, when no ref has that name.
@@ -4872,6 +4873,33 @@ class Walker {
       else if (script !== undefined) this.finding(ctx, 'exec-config', `${program} script ${name} is not a string`, call.span);
     }
     return { run, followed: scripts !== undefined };
+  }
+
+  /**
+   * Whether cargo, or the rustup proxy that runs it, takes configuration from above the project: a `.cargo/config.toml`
+   * (whose `build.rustc-wrapper`, `target.*.runner` and aliases run programs), a `rust-toolchain` file (whose `path` is
+   * the cargo that runs), or a workspace root's `Cargo.toml` (whose members, patches and target directory are the
+   * build's), in any directory above where the script starts. Code from a place no one vouched for, as a project
+   * elsewhere is. `$CARGO_HOME`'s own config, under HOME, is the user's. Only with files.
+   */
+  configuredAbove(cwd: string | undefined, ctx: Context, call: Call): boolean {
+    const files = this.files;
+    if (!files || cwd === undefined || !this.start.startsWith('/')) return false;
+    // What project code may have put there is its own doing, as all it does is.
+    const there = (path: string) => files.readFile(path) !== null || this.changed(path, ctx, 'contents') === true;
+    // A manifest that names its workspace root (`package.workspace = "../x"`) takes it from there.
+    const own = files.readFile(`${cwd === '/' ? '' : cwd}/Cargo.toml`);
+    if (typeof own === 'string' && /^\s*workspace\s*=\s*["']/m.test(own)) return true;
+    for (let dir = this.start; dir !== '/';) {
+      dir = dir.slice(0, dir.lastIndexOf('/')) || '/';
+      const base = dir === '/' ? '' : dir;
+      const names = ['rust-toolchain', 'rust-toolchain.toml', ...(dir === call.home ? [] : ['.cargo/config.toml', '.cargo/config'])];
+      if (names.some((name) => there(`${base}/${name}`))) return true;
+      const manifest = `${base}/Cargo.toml`;
+      const text = files.readFile(manifest);
+      if (there(manifest) && (typeof text !== 'string' || /^\s*\[\s*workspace\s*[\].]/m.test(text))) return true;
+    }
+    return false;
   }
 
   /**
