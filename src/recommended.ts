@@ -144,6 +144,11 @@ export const recommended: Policy = {
       writes: ['.claude', '.claude/**', '**/.claude', '**/.claude/**', '.mcp.json', '**/.mcp.json'],
       reason: "Changes the agent's project settings, hooks or MCP servers",
     }),
+    // VS Code runs a `folderOpen` task as the folder is opened, and its settings name the programs it starts.
+    ask({
+      writes: ['.vscode', '**/.vscode', '.vscode/tasks.json', '**/.vscode/tasks.json', '.vscode/settings.json', '**/.vscode/settings.json'],
+      reason: "Changes the editor's tasks or settings, which can run code when the folder is opened",
+    }),
     // Git takes any directory with a HEAD, objects and refs as a repository, and runs what its config says.
     ask({ writes: ['HEAD', '**/HEAD'], reason: 'May make a directory a Git repository, whose config can run code' }),
   ],
