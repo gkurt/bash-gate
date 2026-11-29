@@ -1558,3 +1558,14 @@ Agreeing (the reviewer's list): every target `read`, `printf -v`, `wait -p`, `ge
 Rejected or left: an alias name with `\r`, `\v` or `\f` (Bash takes it, the analysis doesn't) is an unknown program, which asks. `. file` with `sourcepath` off wasn't run.
 Costs: `unset RANDOM` (or SECONDS, LINENO…) and `local LINENO` ask; after `x=abc; declare -i x`, what's assigned to `x` is only known at run time. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 110: arrays, arithmetic and compound commands against Bash 5.2 (eighth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) compared the words the analysis predicts with Bash 5.2.21's for arrays, arithmetic, every parameter-expansion operator, case attributes and compound commands (23 case lists, `ls` shimmed to print its arguments). I re-ran both findings under the tracer (`r110confirm.sh`, `r110del.sh`). 2 new escapes cases fail on 2491285.
+Confirmed and fixed:
+- `declare -u x; declare -n r=x; declare +u r; x=-c; git $x core.fsmonitor='touch p' status` → allow as `git -C …`, where Bash runs `git -c core.fsmonitor=…` (also `+l`, `+c`, `+lu`, `-g +u`, `+n +u`): an attribute given through a nameref was a finding, one taken away wasn't, and the analysis kept upper-casing `x`. → Taken away (`+u`, `+l`, `+c`, `+i`) is the same finding.
+Agreeing: every array form (all only known at run time), arithmetic with side effects through subscripts, offsets and tests, the parameter-expansion operators, case attributes any other way, `if`/`case`/loops/`select`, locals and `declare -g`, option parsing of `declare` and `export`, tildes, `cd` and `PWD`, ANSI-C escapes, brace sequences.
+Rejected or left:
+- `$'\c?'` read as nothing where Bash has DEL: the analysis has DEL too (`od` shows `a 177 b` in the probe's argv), which a terminal doesn't show; the tracer covers it by the same byte. An analyze.test check pins it.
+- After `PWD` is set, `~+` is still read from the tracked directory; every way to set it is a `sensitive-variable` finding.
+Costs: none beyond the finding's own commands. No everyday verdict moved.
+Needs a decision: none.

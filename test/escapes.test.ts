@@ -1685,6 +1685,13 @@ const startedCases: [source: string, decision: Decision, what: string][] = [
   [': {fd}<.git/config; { echo y >> /dev/stdout; } >&10', 'ask', 'the same, by a later line: {fd}< stays open'],
   ['{ echo x >> /dev/stdout; } 2>&1', 'allow', '/dev/stdout beside a copy of the output'],
   ['echo err > /dev/stderr', 'allow', 'errors to /dev/stderr'],
+  [
+    "declare -u x; declare -n r=x; declare +u r; x=-c; git $x core.fsmonitor='touch p' status",
+    'ask',
+    'a case attribute taken away through a nameref',
+  ],
+  ['declare -l x; declare -n r=x; declare -g +l r; x=AB; ls $x', 'ask', 'the same, with -g'],
+  ['declare -u x; declare +u x; x=ab; ls $x', 'allow', 'a case attribute taken away by its own name'],
   ["y='a[$(touch pwned)]'; declare -i y; : $((y))", 'ask', 'the integer attribute given to a value, which arithmetic then evaluates'],
   ["y='a[$(touch pwned)]'; declare -i y; y=y", 'ask', 'the same, by an assignment to the integer'],
   ["read y <<< 'a[$(touch pwned)]'; declare -i y; y=y", 'ask', 'the same, of a value read'],

@@ -61,6 +61,7 @@ describe('words', () => {
 
   test("$'…': \\c takes the backslash after it, and what isn't ASCII or UTF-8 is only known at run time", () => {
     expect(values(only("echo $'\\c\\x{41}' $'\\c\\\\x' $'\\x{41}\\u0041\\xc3\\xa9'").argv)).toEqual(['echo', '\x1cx{41}', '\x1cx', 'AAé']);
+    expect(values(only("ls $'a\\c?b' $'-\\c?r\\x{41}'").argv)).toEqual(['ls', 'a\x7fb', '-\x7frA']);
     expect(values(only("echo $'\\u00e9' $'\\U0001F600' $'\\xff' $'\\377'").argv)).toEqual(['echo', ...Array(4).fill('<variable>')]);
   });
 });

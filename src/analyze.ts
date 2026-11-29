@@ -3062,7 +3062,7 @@ class Walker {
             );
           }
           // An attribute given to a nameref goes to the variable it names.
-          if (state.refs.has(variable) && !flags.includes('n') && /[iluc]/.test(flags)) {
+          if (state.refs.has(variable) && !flags.includes('n') && /[iluc]/.test(flags + off)) {
             this.finding(
               ctx,
               'sensitive-variable',
