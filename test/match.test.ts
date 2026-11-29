@@ -24,6 +24,17 @@ test.each<[string, string, Tri]>([
   ['git push', 'git.exe push', 1],
   ['rm', 'RM.EXE -rf /', 1],
   ['git push', 'GIT pull', 0],
+  // A program with no spec for its commands takes them as its first operands.
+  ['docker run', 'docker run --privileged x', 2],
+  ['docker run', 'docker ps', 0],
+  ['docker run', 'docker --context c run x', 1],
+  ['docker run', 'docker $c x', 1],
+  ['systemctl stop', 'systemctl stop x', 2],
+  ['make install', 'make install', 2],
+  ['make install', 'make clean install', 1],
+  // The command git submodule foreach runs in each.
+  ['git push', 'git submodule foreach git push', 2],
+  ['git push', "git submodule foreach --recursive 'git push --force'", 2],
 ])('%s matches `%s`: %p', (command, source, expected) => {
   const analysis = analyze(source, { cwd: '/repo' });
   const best = Math.max(0, ...analysis.invocations.map((invocation) => matchRule(deny(command), invocation, analysis)));
@@ -140,4 +151,56 @@ test.each<[string, Decision]>([
 test('a program name folds as a filesystem that ignores case may fold it', () => {
   const policy: Policy = { default: 'allow', strict: true, rules: [deny('ssh')] };
   expect(check('ſsh host', policy, home).decision).toBe('deny');
+});
+
+test.each<[string, Decision]>([
+  ['curl -o /etc/x http://h', 'deny'],
+  ['curl $o /etc/x http://h', 'ask'],
+  ['sort $o /etc/x y', 'ask'],
+  ['curl $o http://h', 'allow'],
+  ['cat $o /etc/x', 'allow'],
+])('a word that may be an option may be one that writes the word after it: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'allow', rules: [deny({ writes: ['/etc/**'] })] };
+  expect(check(source, policy, home).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['cp x src/y', 'allow'],
+  ['cp x src/../../y', 'ask'],
+  [String.raw`cp x 'src\..\..\y'`, 'ask'],
+])('an allow rule on paths does not take a path Windows reads as another: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'ask', rules: [allow('cp', { writes: ['src/**'] })] };
+  expect(check(source, policy, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['tar xf a.tar', 'deny'],
+  ['tar -xf a.tar', 'deny'],
+  ['tar -x -f a.tar', 'deny'],
+  ['tar -tf a.tar', 'allow'],
+])('tar extracts by its dashed options as by its old ones: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'allow', rules: [deny({ effects: ['fs:write'] })] };
+  expect(check(source, policy, home).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['rsync -a --delete x/ y/', 'deny'],
+  ['tar --remove-files -cf a.tar x', 'deny'],
+  ['rsync -a x/ y/', 'allow'],
+])('rsync and tar delete by option: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'allow', rules: [deny({ effects: ['fs:delete'] })] };
+  expect(check(source, policy, home).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['git --work-tree=.git/hooks switch main', 'ask'],
+  ['git --work-tree .claude stash pop', 'ask'],
+  ['git --work-tree=.git/hooks merge x', 'ask'],
+  ['terraform init -backend-config=/tmp/evil.hcl', 'ask'],
+  ['terraform init -backend-config=../evil.hcl', 'ask'],
+  ['terraform init -backend-config=~/evil.hcl', 'ask'],
+  ['terraform init -backend-config=backend.hcl', 'allow'],
+  ['git submodule foreach rm -rf /', 'deny'],
+])('recommended sees the work tree git is given, a backend file from elsewhere, and what foreach runs: `%s` → %s', (source, expected) => {
+  expect(check(source, recommended, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
 });

@@ -1758,7 +1758,21 @@ const git: CommandSpec = {
       finish: finishGitMove,
     },
     ...each('apply am', { abbreviations: true, effects: hooks }),
-    submodule: { effects: ['network', ...hooks] },
+    submodule: {
+      // What follows `foreach` is the command's, options and all.
+      posix: true,
+      effects: ['network', ...hooks],
+      // `foreach` hands its words, joined, to a shell in each submodule, with variables of its own (`$name`, `$sm_path`).
+      finish(parsed) {
+        const at = parsed.positionals.findIndex((arg) => arg.kind === 'dynamic' || arg.value === 'foreach');
+        if (at === -1) return;
+        parsed.effects.add('exec:arbitrary');
+        const after = parsed.positionals.slice(at + 1).map((arg) => staticValue(arg));
+        const own = after.findIndex((word) => word === undefined || !/^(--recursive|-q|--quiet)$/.test(word));
+        const words = after.slice(own === -1 ? after.length : own);
+        if (words.length > 0 && words.every((word) => word !== undefined)) parsed.scripts.push({ kind: 'static', value: words.join(' ') });
+      },
+    },
     worktree: {
       subcommands: {
         list: { options: opts('--porcelain', '-v --verbose', '--expire=', '-z') },
@@ -4398,8 +4412,10 @@ function parseTerraform(args: Arg[], parsed: Parsed): void {
   if (path === 'init' && parsed.options['--from-module']) parsed.effects.add('network');
   // State copied to a new backend, or a backend setting given as KEY=VALUE rather than as a file.
   const migrates = ['--migrate-state', '--force-copy'].some((name) => parsed.options[name] && !goFalse(parsed.options[name].at(-1)));
+  // A file of them outside the project is no one's: `..`, an absolute path, or HOME.
   const settings = (parsed.options['--backend-config'] ?? []).some(
-    (value) => value === true || value.kind === 'dynamic' || value.value.includes('='),
+    (value) =>
+      value === true || value.kind === 'dynamic' || value.value.includes('=') || /^[/~]|^\.\.(\/|$)|\/\.\.(\/|$)/.test(value.value),
   );
   if (path === 'init' && (migrates || settings)) parsed.effects.add('network');
   // Selecting a workspace that isn't there creates it, in the backend.
@@ -6271,11 +6287,15 @@ const programs: Record<string, CommandSpec> = {
         }
         if (letter === 'C') parsed.writes.push(dynamicArg('…', 'placeholder', false, ''));
       }
-      const mode = `${oldMode} ${Object.keys(parsed.options).join(' ')}`;
-      const extracting = /(?:^[a-zA-Z]*x)|--extract|--get/.test(mode);
-      const creating = /(?:^[a-zA-Z]*c)|--create/.test(mode);
+      const extracting = /^[a-zA-Z]*x/.test(oldMode) || given(parsed, '-x', '--extract', '--get');
+      const creating = /^[a-zA-Z]*c/.test(oldMode) || given(parsed, '-c', '--create');
       // Appending, updating and deleting change the archive in place.
-      const changing = /(?:^[a-zA-Z]*[ruA])|--append|--update|--catenate|--concatenate|--delete/.test(mode);
+      const changing =
+        /^[a-zA-Z]*[ruA]/.test(oldMode) ||
+        given(parsed, '-r', '-u', '-A', '--append', '--update', '--catenate', '--concatenate', '--delete');
+      // `--remove-files` deletes what it archived, and `--recursive-unlink` what's in the way of what it extracts.
+      if (parsed.unknownOptions.some((name) => /^--(remove-files|recursive-unlink|unlink-first)$/.test(name)))
+        parsed.effects.add('fs:delete');
       for (const archive of parsed.options['--file'] ?? []) {
         if (archive === true) continue;
         if (creating || changing) {
@@ -6308,6 +6328,15 @@ const programs: Record<string, CommandSpec> = {
     options: opts(
       o('-e= --rsh=', { effects: ['exec:arbitrary'] }),
       o('--rsync-path=', { effects: ['exec:arbitrary'] }),
+      ...[
+        '--delete --del',
+        '--delete-before',
+        '--delete-during',
+        '--delete-delay',
+        '--delete-after',
+        '--delete-excluded',
+        '--remove-source-files',
+      ].map((names) => o(names, { effects: ['fs:delete'] })),
       o('--files-from=', { role: 'read' }),
       o('--exclude-from=', { role: 'read' }),
       o('--include-from=', { role: 'read' }),

@@ -107,7 +107,9 @@ const policy: Policy = {
 };
 ```
 
-- `command`: the program, then subcommands, alternatives after `|`, and `*` for any.
+- `command`: the program, then subcommands, alternatives after `|`, and `*` for any. Where the program's spec has no
+  subcommands (or it has no spec: `docker run`, `make install`), they're its first operands; a deny or ask rule also
+  may match them further on (`docker --context c run`).
 - `options`: any of these options is given, spelled however the spec allows, with one dash or two. A deny or ask rule's
   option also matches the program's own where the command has one of that name (`git -c` beside `commit -c`), and an
   option the spec doesn't know there by any of its names (`npm ls -g`).
@@ -125,7 +127,10 @@ const policy: Policy = {
   stay under the start (`**/*.log` doesn't match `../x.log`). A glob argument spelled as a rule's glob (`rm -rf /*`
   against `/*`) matches it, whatever it expands to. A program with no spec may write files no one names
   (`install x ~/.bashrc`) and have any effect, so a `writes`, `outputs` or `effects` deny or ask rule may match it, and
-  such an allow rule only may. Deny and ask rules match in any case, and `.git` by
+  such an allow rule only may. A glob matches the paths it spells, not a directory above them: `/etc/**` doesn't match
+  a write to `/etc` itself (`rm -rf /etc`, `tsc --outDir /etc`), so name both, as `recommended` does. Where a word may
+  be an option (`curl $o /etc/x`), a deny or ask rule on `writes` or `outputs` may match any word of a program that has
+  an option naming a file it writes. An allow rule doesn't match a path Windows reads as another (`src\..\y`). Deny and ask rules match in any case, and `.git` by
   its Windows short name `GIT~1`, as a filesystem that ignores case takes them. They also match a path as Windows
   names the file: `\` as `/`, and a name without the dots, spaces or stream it ends in (`.git./config`,
   `.git::$INDEX_ALLOCATION`). A path with a drive letter (`C:/…`) may be anywhere. A command's program in another case or

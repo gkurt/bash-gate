@@ -3651,6 +3651,14 @@ class Walker {
         (place) => place === true || outside(place.kind === 'static' ? resolvePath(cwd, place.value, call.home) : undefined),
       );
       if (outside(cwd) || elsewhere) parsed.effects.add('exec:file');
+      // A command that writes the work tree writes the one it's given (`--work-tree=.git/hooks switch main`).
+      if (parsed.effects.has('fs:write')) {
+        for (const place of parsed.options['--work-tree'] ?? []) {
+          if (place === true) continue;
+          const base = place.kind === 'static' ? place.value.replace(/\/+$/, '') : undefined;
+          parsed.writes.push(dynamicArg(`${base ?? '…'}/…`, 'placeholder', false, base === undefined ? '' : `${base}/`));
+        }
+      }
     }
     for (const arg of parsed.loads ?? []) {
       if (!outside(arg.kind === 'static' ? resolvePath(cwd, arg.value, call.home) : undefined)) continue;

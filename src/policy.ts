@@ -208,19 +208,27 @@ export function matchRule(rule: Rule, invocation: Invocation, start: Start = {})
   const and = (tri: Tri) => {
     if (tri < result) result = tri;
   };
-  if (rule.command !== undefined) and(matchCommand(rule.command, invocation));
+  if (rule.command !== undefined) and(matchCommand(rule.command, invocation, all));
   if (rule.options && result > 0) and(matchOptions(rule.options, invocation, all));
   if (rule.args && result > 0) and(matchPaths(rule.args, invocation.positionals, invocation, all, start));
   // A program with no spec may write files no one can name (`install x ~/.bashrc`), and have any effect: they may be any.
   const unnamed = invocation.kind === 'external' && !invocation.specified;
   const unsure = (tri: Tri): Tri => (!unnamed ? tri : all ? (Math.min(tri, 1) as Tri) : (Math.max(tri, 1) as Tri));
-  if (rule.writes && result > 0) and(unsure(matchPaths(rule.writes, invocation.writes, invocation, all, start)));
-  if (rule.outputs && result > 0) and(unsure(matchPaths(rule.outputs, invocation.outputs, invocation, all, start)));
+  // A word that may be an option may be one that writes its value (`curl $o /etc/x` with `o=-o`): any word may be written.
+  const hidden = (globs: string[], tri: Tri): Tri => {
+    if (tri !== 0 || all || !invocation.maybeOptions || invocation.program === null) return tri;
+    const root = specFor(invocation.program);
+    const writes = [root, specAt(root, invocation.subcommands)].some((spec) => spec?.options?.some((option) => option.role === 'write'));
+    const words = invocation.argv.slice(1).filter((arg) => arg.kind === 'static');
+    return writes && matchPaths(globs, words, invocation, all, start) === 2 ? 1 : tri;
+  };
+  if (rule.writes && result > 0) and(unsure(hidden(rule.writes, matchPaths(rule.writes, invocation.writes, invocation, all, start))));
+  if (rule.outputs && result > 0) and(unsure(hidden(rule.outputs, matchPaths(rule.outputs, invocation.outputs, invocation, all, start))));
   if (rule.effects && result > 0) and(unsure(matchEffects(rule.effects, invocation, all)));
   return result;
 }
 
-function matchCommand(pattern: string, invocation: Invocation): Tri {
+function matchCommand(pattern: string, invocation: Invocation, all: boolean): Tri {
   if (invocation.program === null) return 1;
   const [program = '*', ...subcommands] = pattern
     .trim()
@@ -240,13 +248,32 @@ function matchCommand(pattern: string, invocation: Invocation): Tri {
     // A subcommand only known at run time may be any, and so may every level under it.
     const unknown = k === invocation.subcommands.length ? invocation.unknownSubcommand : undefined;
     if (unknown?.kind === 'dynamic') return 1;
-    if (!unknown) return 0;
+    if (!unknown) return operands(subcommands.slice(k), invocation, all, matched);
     const named = alternatives.includes('*') || alternatives.includes(unknown.value);
     // A first word git, cargo or gh doesn't know may be an alias of any command, from a config the analysis never
     // reads, and npm's a prefix of one (`npm pub`).
     if (!named || k < subcommands.length - 1) return aliasing.has(foldProgram(invocation.program)) && k === 0 ? 1 : 0;
   }
   return matched;
+}
+
+/**
+ * A rule's subcommands against a program whose spec has none there (`docker run`, `make install`): its first operands
+ * are its commands, as far as anyone knows. They match as the first words; further on, or after a word only known at
+ * run time, a rule that denies or asks may match.
+ */
+function operands(words: string[][], invocation: Invocation, all: boolean, matched: Tri): Tri {
+  const leaf = specAt(specFor(invocation.program!), invocation.subcommands);
+  if (leaf?.subcommands) return 0;
+  const { positionals } = invocation;
+  const fits = (at: number) =>
+    words.every((alternatives, i) => {
+      const word = positionals[at + i];
+      return word?.kind === 'static' && (alternatives.includes('*') || alternatives.includes(word.value));
+    });
+  if (fits(0)) return matched;
+  if (all) return 0;
+  return positionals.some((word, at) => word.kind === 'dynamic' || fits(at)) ? 1 : 0;
 }
 
 /** Programs whose first word may stand for another command. */
@@ -342,7 +369,12 @@ function matchPaths(globs: string[], args: Arg[], invocation: Invocation, all: b
     ].filter((form) => typeof form === 'string');
     // Windows reads `\` as `/`, drops the dots and spaces a name ends in, and takes `name::$INDEX_ALLOCATION` (or any
     // stream) for the name: a rule that may match is tried on the path spelled without them.
-    const plain = all ? arg.value : windowsPath(arg.value);
+    const plain = windowsPath(arg.value);
+    // An allow rule's glob doesn't surely match a path Windows reads as another (`src\..\..\y`).
+    if (all && plain !== arg.value) {
+      result = 1;
+      continue;
+    }
     if (plain !== arg.value) {
       const again = resolvePath(invocation.cwd, plain, invocation.home);
       const placed = again?.startsWith('/') && start.cwd !== undefined ? relativePath(again, start.cwd) : undefined;

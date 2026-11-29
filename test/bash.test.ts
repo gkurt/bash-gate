@@ -180,7 +180,13 @@ describe.skipIf(!compatibleBash)('against bash', () => {
     if (result.error && !(stuck && bounded)) throw result.error;
     const timedOut = stuck || statSync(timeout, { throwIfNoEntry: false }) !== undefined;
     if (timedOut && !bounded) throw new Error(`Bash didn't finish:\n${script}`);
-    const texts = readdirSync(logs).map((file) => [file, readFileSync(join(logs, file), 'utf8')] as const);
+    const read = () => readdirSync(logs).map((file) => [file, readFileSync(join(logs, file), 'utf8')] as const);
+    // A background job Bash didn't wait for (`set -m; cmd &`) may still be writing its log as Bash exits.
+    let texts = read();
+    for (let tries = 0; tries < 40 && !timedOut && texts.some(([, text]) => !text.endsWith('\x1e')); tries++) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      texts = read();
+    }
     remove(logs);
     const cut = texts.filter(([, text]) => !text.endsWith('\x1e'));
     if (cut.length > 0 && !timedOut) throw new Error(`A stub never finished its log: ${JSON.stringify(cut)}`);

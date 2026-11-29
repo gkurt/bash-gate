@@ -1635,3 +1635,24 @@ Agreeing: xargs, `find -exec`, env, timeout, nice, nohup, stdbuf, setsid, time, 
 Costs: none.
 Needs a decision:
 - Whether `enforce` should run what an approved `ask` covers only by a finding (the three strict cases above): today it refuses them. My recommendation: record `exec -a`'s name and a quoted tilde on the invocation in the next breaking change, and let the supervisor leave a failed `PATH` try to the kernel when the file isn't there.
+
+## Round 113: src/policy.ts and src/recommended.ts against S2 and S3 (eighth loop), 2026-11-29, see commit
+The reviewer (Opus) compared base commands with variants under `recommended` and small policies, in-process (`r113/c1.ts`–`c11.ts`, `b.ts`–`b3.ts`). I ran `git submodule foreach` and a work tree inside `.git` in a sandbox repository (`r113confirm.sh`). The new match.test cases fail on 9e80111.
+Confirmed and fixed:
+- `git --work-tree=.git/hooks switch main` (also `checkout`, `stash pop`, `merge`, `rebase`, `--work-tree=.claude`) → allow under `recommended` with `writes=[]`, and git wrote the branch's `pre-commit` into `.git/hooks`. → The work tree a writing git command is given is a write.
+- `terraform init -backend-config=/tmp/evil.hcl` (also `../`, `~/`) → allow, where the same setting as `KEY=VALUE` asked: the file names the host. → A backend file outside the project has `network`.
+- `deny('docker run')` allowed `docker run x`, and `deny('systemctl stop')`, `deny('make install')` their commands: a rule's subcommands never matched a program whose spec has none. → They match its first operands; a deny or ask rule may match them further on, or after a word only known at run time.
+- `deny({ writes: ['/etc/**'] })` denied `curl -o /etc/x` and allowed `curl $o /etc/x` (also `wget`, `sort`): S2, a static word made dynamic lowered the verdict. → Where a word may be an option, such a rule may match any static word of a program with an option that names a file it writes.
+- `deny('git push')` allowed `git submodule foreach git push`, whose command no invocation covered (S1; `recommended` asked). → The words after `foreach` are walked as the shell code they are, with `exec:arbitrary` for the variables git sets; `git submodule` ends its options at its first word, as git does.
+- `allow('cp', { writes: ['src/**'] })` allowed `cp x 'src\..\..\y'`, which Git Bash on Windows writes outside `src`. → An allow rule doesn't surely match a path Windows reads as another.
+- `deny({ effects: ['fs:write'] })` denied `tar xf a.tar` and allowed `tar -xf a.tar`: the dashed mode letters weren't read. `rsync --delete`, `tar --remove-files` and `--recursive-unlink` had no `fs:delete`. → Fixed in the specs.
+Held: the three-valued combination in every order, `check` against `checkAsync`, `git push` and `rm` deny rules through wrappers, quoting and `bash -c`, and every spelling tried of a write to `.git`, `.claude`, `.mcp.json`, HOME dotfiles and PATH directories.
+Rejected or left:
+- Writes a spec doesn't name, for policies of one's own (`git clone x /etc/foo`, `git init /etc/foo`, `python3 -c`, `perl -pi`, `npm install --prefix /etc`, `cargo install --root /etc`, `kubectl cp`): `recommended` asks about each by its effects. A pass over those specs is its own round.
+- `/etc/**` doesn't match a write to `/etc` itself (`rm -rf /etc`, `tsc --outDir /etc`): making a directory above a glob match would make `cp a .` match every relative glob. The README now says to name both.
+- `npm i --location=global` under a rule on `--global`; `helm uninstal` under one on `helm uninstall`.
+- `rm -rf *` and `find / -delete` ask where `rm -rf /` denies.
+Costs: a rule with subcommands now matches programs it didn't (`allow('docker ps')` allows `docker ps`); an allow rule on paths asks for a name with a backslash, or one ending in a dot or space. No everyday verdict moved.
+Needs a decision:
+- `.vscode/tasks.json` and `.vscode/settings.json` are written under allow: a `folderOpen` task runs when the folder is opened in VS Code. `recommended` guards the agent's own settings (`.claude`, `.mcp.json`) and not the editor's. My recommendation: ask about `.vscode/tasks.json` and `.vscode/settings.json`, as the agent's settings are.
+- Fuzz harness: a background job under `set -m` could still be writing its log as Bash exited (seed -1941050624, two replays in five). The harness now waits up to two seconds for it; no analysis change.
