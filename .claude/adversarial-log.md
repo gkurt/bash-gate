@@ -1690,3 +1690,6 @@ Still open from round 108: nothing.
 The user chose the recommendation. `recommended` asks about writes to `.vscode/tasks.json` and `.vscode/settings.json` (at any depth, in any case, as its other path rules match) and to `.vscode` itself (`mv other .vscode`). 5 new escapes cases fail on f8b3fe7.
 Left as it was: `.vscode/launch.json` and `extensions.json` (nothing runs without the user starting it), and `*.code-workspace` files, whose tasks run only when that file is the workspace opened.
 Costs: `echo … > .vscode/settings.json`, `cp x .vscode/tasks.json` and `mkdir .vscode` ask (the directory itself is guarded, for `mv other .vscode`); `mkdir -p .vscode/x` and a write to `.vscode/launch.json` don't. No everyday verdict moved.
+
+## Decided: round 111's `git switch` over ignored files, 2026-11-29, see commit
+The user chose the recommendation: left as it is, and written down. THREAT_MODEL.md says a switch, checkout, merge or pull may overwrite an ignored, untracked file the other branch tracks and delete it on the way back (git's default `--overwrite-ignore`), that it isn't `fs:delete` and `recommended` allows it; the README's list of git forms points there. No code changed.

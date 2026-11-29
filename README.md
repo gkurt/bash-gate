@@ -247,7 +247,7 @@ to any dotfile or dot directory in `~` (shell startup files, `~/.ssh`, `~/.confi
 repository). It asks about git forms that discard uncommitted work or move a ref (`reset --hard`, `branch -f`,
 `checkout -B`, `switch -C`, `switch -m`, `checkout -f`, `checkout -- <path>`, `checkout <word>` when, with files, a file or
 directory has that name and no ref does, `rebase --onto`, `merge`, `rebase` or `cherry-pick` `--abort` and `--skip`, `stash export --to-ref`, `restore` of the work tree, `fetch --stdin`), and about those that open the editor, which may read commands from the script's input (`commit` without a message, `tag -a` without one, `rebase -i`, `--edit`, `--continue`) and denies those that rewrite or delete remote
-history (`push --force`, `--delete`, `--mirror`, `--prune`). `sed` and `awk` run when their script only edits what they read
+history (`push --force`, `--delete`, `--mirror`, `--prune`). A plain `git switch` or `checkout` of a branch is allowed, though git overwrites ignored files the branch tracks and deletes them on the way back (see THREAT_MODEL.md). `sed` and `awk` run when their script only edits what they read
 (`sed -n '1,40p'`, `awk '{print $1}'`): one that runs a command, writes a file, edits in place or isn't followed asks.
 Of the network, `network:read` runs: `git fetch`, `git ls-remote`, and gh's commands that look at pull requests,
 issues, runs, releases, repositories and search. A fetch that forces or deletes local refs asks, and so do `git pull`,

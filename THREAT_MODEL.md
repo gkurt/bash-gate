@@ -47,6 +47,11 @@ unknown, and so are the real paths in it, since a commit may hold a symlink to a
 output (the JSON its sources import, from wherever they are). What it brings in is a read for later commands, not a
 write a policy's path rules see: a branch that holds `.claude/settings.json` or `.mcp.json` changes the agent's own
 settings when checked out or merged, as any of the project's files do, and that's left to the agent, which reads them.
+Nor is what it takes away: git holds ignored files for disposable (`--overwrite-ignore`, its default), so `git switch
+other` replaces an ignored, untracked `.env` with the one `other` tracks, and switching back deletes it. A switch,
+checkout, merge or pull isn't `fs:delete` for that, and `recommended` allows it: which files a branch tracks isn't
+known without reading its tree, and asking would be asking about every `git switch main`. A local file worth keeping
+is one git knows about, or one kept outside the work tree.
 
 Project code is the code of the project where the script starts (`cwd`), at its real path. Run from anywhere else (`cd .. && npm test`,
 `npm --prefix /tmp/x test`, `git -C /tmp/x commit`, and git with any command there: its config may run code), or given files from elsewhere to run or to find configuration
