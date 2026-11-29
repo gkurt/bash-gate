@@ -857,7 +857,7 @@ function finishPush(parsed: Parsed): void {
 
 /** Git config keys whose values git runs, or that change what or where it runs. */
 const gitExecKeys =
-  /^(alias\..*|core\.(pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy|worktree|protectntfs|protecthfs)|sequence\.editor|pager\..*|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|filter\..*\.(clean|smudge|process)|credential\.helper|credential\..*\.helper|gpg\.program|gpg\..*\.program|interactive\.difffilter|uploadpack\.packobjectshook|remote\..*\.(uploadpack|receivepack|vcs)|protocol\.(.*\.)?allow|http\.(.*\.)?cookiefile|mergetool\..*\.path|difftool\..*\.path|branch\..*\.mergeoptions|pull\.(twohead|octopus)|sendemail\.smtpserver|url\..*|include\.path|includeif\..*|submodule\..*\.update|ssh\.variant|core\.sshcommand|http\..*proxy|web\.browser|browser\..*\.(cmd|path)|man\..*\.(cmd|path)|sendemail\..*cmd|mergetool\..*\.cmd|difftool\..*\.cmd|hook\..*\.command|gpg\.ssh\.defaultkeycommand|trailer\..*\.(command|cmd)|core\.alternaterefscommand|gc\.recentobjectshook|gc\.(.*\.)?(reflogexpire|reflogexpireunreachable|pruneexpire|worktreepruneexpire|rerereresolved|rerereunresolved)|maintenance\..*|help\.(format|browser|htmlpath)|man\.viewer|tar\..*\.command|instaweb\.(httpd|browser))$/;
+  /^(alias\..*|core\.(pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy|worktree|protectntfs|protecthfs)|sequence\.editor|pager\..*|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|filter\..*\.(clean|smudge|process)|credential\.helper|credential\..*\.helper|gpg\.program|gpg\..*\.program|interactive\.difffilter|uploadpack\.packobjectshook|remote\..*\.(uploadpack|receivepack|vcs|proxy)|protocol\.(.*\.)?allow|http\.(.*\.)?cookiefile|mergetool\..*\.path|difftool\..*\.path|branch\..*\.mergeoptions|pull\.(twohead|octopus)|sendemail\.smtpserver|url\..*|include\.path|includeif\..*|submodule\..*\.update|ssh\.variant|core\.sshcommand|http\..*proxy|http\.(.*\.)?curloptresolve|web\.browser|browser\..*\.(cmd|path)|man\..*\.(cmd|path)|sendemail\..*cmd|mergetool\..*\.cmd|difftool\..*\.cmd|hook\..*\.command|gpg\.ssh\.defaultkeycommand|trailer\..*\.(command|cmd)|core\.alternaterefscommand|gc\.recentobjectshook|gc\.(.*\.)?(reflogexpire|reflogexpireunreachable|pruneexpire|worktreepruneexpire|rerereresolved|rerereunresolved)|maintenance\..*|help\.(format|browser|htmlpath)|man\.viewer|tar\..*\.command|instaweb\.(httpd|browser))$/;
 
 /** Keys whose value is a command git runs with the shell. */
 const gitShellKeys =
@@ -969,6 +969,11 @@ export function tagWithoutMessage(parsed: Parsed): boolean {
 function finishReflog(parsed: Parsed): void {
   const first = parsed.positionals[0];
   if (first?.kind === 'dynamic' || ['expire', 'delete', 'drop'].includes(first?.value ?? '')) parsed.effects.add('fs:delete');
+  // `write` adds an entry to a ref's log, a stash's among them.
+  if (first?.kind === 'dynamic' || first?.value === 'write') {
+    parsed.writes.push({ kind: 'static', value: '.git/logs' });
+    parsed.effects.add('fs:write');
+  }
 }
 
 /**

@@ -1607,3 +1607,16 @@ Rejected or left: `TMP` and `TEMP` (gcc's temporary files when `TMPDIR` isn't se
 Note: `/tmp/bgp` was cleared under the reviewer mid-run (WSL's `/tmp` is wiped when it idles), so one `gh` run had an empty `HOME` and the Windows checkout as its directory; it stopped at gh's login check, and the reviewer found nothing written there or in the WSL home.
 Costs: none beyond the variables' own commands. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 112: git's readers and history commands against git 2.54 (eighth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) ran status, log, show, diff, blame, shortlog, reflog, rev-list, grep, ls-remote, merge, rebase, cherry-pick, revert, pull, fetch, reset and commit against git 2.54 in sandbox repositories, a partial clone among them, with curl's trace and the tracer. I re-ran `reflog write` (`r112confirm.sh`); the proxy runs are the reviewer's (`r112/r2.sh`, `r6.sh`). 4 new escapes cases fail on ea5a4e0.
+Confirmed and fixed:
+- `git -c remote.origin.proxy=http://127.0.0.1:10 show HEAD~1:big` and `git -c http.curloptResolve=localhost:9:127.0.0.2 show HEAD~1:big` (also `log -p`, `diff`, `blame`, and the per-URL `http.<url>.curloptResolve`) → allow with `effects=[]`, and in a partial clone git fetched the blob it lacked through that proxy, or from that address. On `fetch` any `-c` already was `network`. → Both keys change where git runs, as `http.proxy` does.
+- `git reflog write refs/heads/main <old> <new> injected` → allow as a reader, and git added the entry (a stash's log can be written the same way). → A write under `.git`.
+Agreeing: ask options by abbreviation and cluster on merge, rebase, cherry-pick and fetch; refspecs and pruning from the repository's config; every file option that reads a secret; `--output` on six commands; `grep -O`, unknown strategies, `rebase -i` and `-x`, `-c pager.*`, another repository; when the editor opens; remote reads.
+Rejected or left:
+- gpg run by `commit -S`, `merge --verify-signatures` and `log --show-signature`: a system program with the user's key.
+- `git grep --no-index TOKEN` printing an ignored `.env` with no `fs`, as `grep -r TOKEN .` does: without listings only names count.
+- `git fetch origin feature:HEAD` makes a branch named `HEAD`: confusing, and it moves no ref.
+Costs: none beyond the findings' own commands. No everyday verdict moved.
+Needs a decision: none.
