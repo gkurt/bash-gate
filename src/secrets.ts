@@ -252,7 +252,9 @@ function globPart(glob: string, dots: boolean): RegExp {
 /**
  * A variable named like a secret: one of its `_`-separated words ends in TOKEN, SECRET, PASSWORD, PASSWD, PASSPHRASE,
  * CREDENTIALS or APIKEY (`PGPASSWORD`), is PWD, PAT or SSHPASS (`MYSQL_PWD`, `GITHUB_PAT`), or it ends in KEY
- * (`OPENAI_API_KEY`). Not one named for where a secret is (`PASSWORD_STORE_DIR`) or meant to be public
+ * (`OPENAI_API_KEY`). One that holds a credential inside another value too: a word PASS, DSN or JWT (`DB_PASS`,
+ * `SENTRY_DSN`), a key encoded (`…_KEY_BASE64`, `…_KEY_B64`), and a URL with one in it (`DATABASE_URL`,
+ * `…_CONNECTION_STRING`, `…_WEBHOOK_URL`). Not one named for where a secret is (`PASSWORD_STORE_DIR`) or meant to be public
  * (`NEXT_PUBLIC_…`), nor a count of tokens (`MAX_TOKENS`, `TOKEN_LIMIT`), nor the working directory. Upper case only:
  * the environment's names are, and a script's own `token` or `key` is rarely one.
  */
@@ -262,8 +264,11 @@ export function secretVariable(name: string): boolean {
   if (words.some((word) => /^(PUBLIC|MAX|MIN|NUM|COUNT|LIMIT|BUDGET)$/.test(word)) || /^(DIR|FILE|PATH)$/.test(words.at(-1)!)) return false;
   return (
     words.some(
-      (word) => /(TOKENS?|SECRETS?|PASSWORDS?|PASSWD|PASSPHRASE|CREDENTIALS?|APIKEY)$/.test(word) || /^(PWD|PAT|SSHPASS)$/.test(word),
-    ) || words.at(-1) === 'KEY'
+      (word) =>
+        /(TOKENS?|SECRETS?|PASSWORDS?|PASSWD|PASSPHRASE|CREDENTIALS?|APIKEY)$/.test(word) || /^(PWD|PAT|SSHPASS|PASS|DSN|JWT)$/.test(word),
+    ) ||
+    words.at(-1) === 'KEY' ||
+    /(^|_)(KEY_(BASE64|B64)|DATABASE_URL|CONNECTION_STRING|WEBHOOK_URL)$/.test(name)
   );
 }
 

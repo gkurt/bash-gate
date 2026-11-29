@@ -1798,3 +1798,6 @@ Needs a decision, still open:
 - Round 116: more names for secret variables (`DATABASE_URL`, `*_DSN`, `*_PASS`, `*_CONNECTION_STRING`, `*_WEBHOOK_URL`, `*_KEY_BASE64`, `*_JWT`). Recommended: add.
 - Round 118: package managers' removals as `fs:delete`. Recommended: leave.
 - Round 122: whether an allow rule on first operands wants all of them (`allow('make test')` allows `make test install`), and whether `args` globs are placed under `-C`.
+
+## Decided: round 116's secret variable names, 2026-11-30, see commit
+The user chose to add them. A word `PASS`, `DSN` or `JWT`, or a name ending in `KEY_BASE64`, `KEY_B64`, `DATABASE_URL`, `CONNECTION_STRING` or `WEBHOOK_URL`, is a secret's. Costs: `echo "$DATABASE_URL"` and the like ask. `BASE_URL`, `BYPASS`, `PASS_COUNT` and `KEY_B64_FILE` don't. No everyday verdict moved.
