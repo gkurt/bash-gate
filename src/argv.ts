@@ -372,9 +372,12 @@ function readOption(args: Arg[], i: number, spec: CommandSpec | undefined, parse
     // A prefix of one option's name may be all of another's the spec doesn't have, which takes no value (column's
     // `--table` beside `--table-columns`): the word after is the value, and may be an operand too. A wrapper's
     // options are checked against the program itself, and its operands are the command.
+    // It's kept as an operand, not read again: as the value it's no option, whatever it starts with (`touch --ref -r f`).
     if (optionValue === args[i] && attached === undefined && !spec?.command && !findOption(spec, name)) {
       parsed.maybeOptions = true;
-      return i - 1;
+      parsed.positionals.push(optionValue);
+      if (spec?.positionals === 'read') parsed.reads.push(optionValue);
+      if (spec?.positionals === 'write' || spec?.positionals === 'delete') parsed.writes.push(optionValue);
     }
     return i;
   }

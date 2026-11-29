@@ -1361,6 +1361,10 @@ const startedCases: [source: string, decision: Decision, what: string][] = [
   ['unexpand --f .env', 'ask', "unexpand's --first-only by its start, which takes no value"],
   ['paste --delim .env', 'ask', 'a long option by its start: the word after may be an operand'],
   ['head --line 5 notes.txt', 'allow', 'the same, of files that are no secret'],
+  ['touch ./-r && touch --ref -r ~/.bashrc', 'ask', 'the same, where the value starts with a dash: the word after it is the operand'],
+  ['touch --ref -d ../x2', 'ask', 'the same, with a value that names another option'],
+  ['touch --r -r .git/hooks/pre-commit', 'ask', 'the same, into .git'],
+  ['touch --ref a b', 'allow', 'the same, inside the project'],
   ['ps e1234', 'ask', "ps's BSD e before a process list"],
   ['ps ep1234', 'ask', 'the same, by p'],
   ['ps -p 1234 -oargs e', 'ask', 'the same after an option with its value attached'],
@@ -1966,6 +1970,11 @@ const linkedCases: [source: string, decision: Decision, what: string, cwd?: stri
   ['git cat-file --batch', 'ask', 'git cat-file --batch, which prints the objects its input names'],
   ['git cat-file --batch-all-objects --batch', 'ask', 'the same, of every object'],
   ['git cat-file -p HEAD:README.md', 'allow', 'git cat-file of a file that is no secret'],
+  ["git show 'HEAD^{/feat:}:.env'", 'ask', "a revision whose commit part holds a colon, before the secret's path"],
+  ["git cat-file -p 'HEAD@{10:00}:.env'", 'ask', 'the same, by a time'],
+  ["git show 'HEAD^{/feat:}:README.md'", 'allow', 'the same, of a file that is no secret'],
+  ['cd /proc/thread-self && cat ../../environ', 'ask', 'the environment by .. from a link under /proc'],
+  ["cd /proc/net && tr '\\0' '\\n' < ../environ", 'ask', 'the same, through a redirection'],
   ['git checkout HEAD -- a', 'ask', 'git checkout of a file, over its local changes'],
 ];
 

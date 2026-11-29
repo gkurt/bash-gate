@@ -1721,3 +1721,23 @@ Rejected or left:
 Costs: under a rule on writes, `git clone URL` names the directory it makes, and a git command the spec lacks asks. No everyday verdict moved.
 Needs a decision:
 - Whether the package managers' removals (`npm uninstall`, `npm ci`, `npm prune`, `pnpm remove`, `bun remove`) are `fs:delete`: `recommended` asks about `fs:delete`, so each would ask where the ones without `network` are allowed today. My recommendation: leave them `fs:write`, as what they remove is what they installed.
+
+## Round 117: src/argv.ts against the real parsers (ninth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) compared option tables with `--help` for coreutils, sort, find, git, bun and, by script, every leaf of gh 2.96's commands, and went over round 105's rule for a long option matched by its start. I re-ran `touch --ref -r` (`r1167confirm.sh`). 3 new escapes cases fail on 1f1c018.
+Confirmed and fixed:
+- `touch ./-r && touch --ref -r ~/.bashrc` (also `--r -r ../x`, `--ref -d ../x2`, `--ref -t ../x3`, into `.git/hooks`) → allow with `writes=[]`, and touch made the file: round 105's rule read the word after the cut-short option again, as an option, and `-r` then took the operand as its value. → The word is kept as an operand as it is, and not read again.
+Agreeing: gh's flags (boolean, valued, attached) on every leaf under the commands `recommended` allows, bun's `build` and `test`, touch, mkdir, tee, cp, mv, sort, uniq, sed, awk, find's tests, git's root options and output options; optional values taking only an attached one.
+Rejected or left: cargo's `-p`, `--bin` and `--target` with no value list the choices and stop, writing nothing; `jq -f FILE` has no read role, and a secret's name is still caught by its word.
+Costs (of round 105's rule, measured here): a long option cut short with its value apart asks where a rule may match its program (`git commit --mess "fix"`, `git switch --cre feat`, `git stash push --mess wip`, `sort --field , f`); spelled out, each is allowed.
+Needs a decision: none.
+
+## Round 116: secrets read and printed (ninth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) went through every way to read a variable named as a credential, the environment, and a credentials file, on fake values, with and without `fs`. I re-ran the revision form (`r1167confirm.sh`). 4 new escapes cases fail on 1f1c018.
+Confirmed and fixed:
+- `git show 'HEAD^{/feat:}:.env'` (also `cat-file -p`, `cat-file blob`, `HEAD@{10:00}:.env`, `git diff` of two such) → allow, printing the committed `.env`: the path was read after the first colon, which belongs to the commit's part. → The path after any colon is checked.
+- Without `fs`, `cd /proc/thread-self && cat ../../environ` (also `grep -a`, `strings`, and from `/proc/net`, `tr '\0' '\n' < ../environ`, `cat < ../environ`) → allow, printing the environment: `/proc/thread-self` and `/proc/net` are links, so `..` leaves to the process's own directory. → From a directory under `/proc` or `/dev`, a file named `environ` is the environment.
+Agreeing: indirection, namerefs, every `${X@…}` and slice, arithmetic, `eval`, here-strings; `printenv`, `env`, `export -p`, `declare -p`, `set`; `/proc/*/environ` in every direct spelling; a secret file by `./`, glob, brace, variable, `cd`, every stdin form, `source`, sed's `r`, awk's `getline`, and some 40 readers; recursive reads and git config printers with `fs`; git 2.54 printing a remote's URL with its credential taken out.
+Rejected or left: variables that hold credentials under names the list doesn't have (`DATABASE_URL`, `DB_PASS`, `SENTRY_DSN`, `*_PRIVATE_KEY_BASE64`): the list is of names, and THREAT_MODEL says so. python-yq's `env.NAME` (neither yq is installed).
+Costs: none beyond the findings' own commands. No everyday verdict moved.
+Needs a decision:
+- Whether to add names to the list of secret variables: `DATABASE_URL`, `*_DSN`, `*_PASS`, `*_CONNECTION_STRING`, `*_WEBHOOK_URL`, `*_KEY_BASE64`/`_B64`, `*_JWT`. My recommendation: add them; `echo "$DATABASE_URL"` asking is the cost.

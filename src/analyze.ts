@@ -5536,15 +5536,19 @@ class Walker {
       if (resolved !== undefined && unsure?.has(resolved)) return true;
       // `HEAD:.env`, `:.env`, and a stage of the index, `:0:.env`.
       const revision = arg.value.replace(/^:[0-3]:/, ':');
-      const revised = program === 'git' && revision.includes(':') ? revision.slice(revision.indexOf(':') + 1) : undefined;
+      // The commit's own part may hold a colon (`HEAD^{/feat:}:.env`, `HEAD@{10:00}:.env`): the path is after any of them.
+      const revised = program === 'git' ? [...revision.matchAll(/:/g)].map((colon) => revision.slice(colon.index + 1)) : [];
       // A pathspec, past its magic (`:(top).env`, `:!x`): a glob whose `*` matches dots and slashes (`.e*`).
       const pathspec = program === 'git' ? arg.value.replace(/^:(\([^)]*\)|[!^/]+)/, '') : undefined;
       if (pathspec !== undefined && (secretFile(pathspec, false) || (/[*?[\\]/.test(pathspec) && secretGlob(pathspec, true)))) return true;
       // With no directory known, a process's environment by its own name (`cd /proc/$$ && cat environ`). And by a
       // `..` that leaves a link into `/proc` (`/dev/fd/../environ`, where `/dev/fd` is `/proc/self/fd`).
-      if (/(^|\/)environ$/.test(arg.value) && (resolved === undefined || resolved === '/dev/environ' || followsLinks(arg.value)))
+      // And from a directory under `/proc` or `/dev`, where a name there may be a link (`cd /proc/thread-self && cat
+      // ../../environ`, which is `/proc/self/environ`).
+      const linked = call.cwd !== undefined && /^\/(proc|dev)(\/|$)/.test(call.cwd);
+      if (/(^|\/)environ$/.test(arg.value) && (resolved === undefined || resolved === '/dev/environ' || linked || followsLinks(arg.value)))
         return true;
-      return [arg.value, resolved, real, revised].some((path) => typeof path === 'string' && secretFile(path, short));
+      return [arg.value, resolved, real, ...revised].some((path) => typeof path === 'string' && secretFile(path, short));
     };
     if (redirected.some((arg) => secret(arg))) return true;
     // A file that lists names is printed whole in the error when it holds none (`du --files0-from=.env`), whatever the
