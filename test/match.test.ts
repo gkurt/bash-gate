@@ -204,3 +204,48 @@ test.each<[string, Decision]>([
 ])('recommended sees the work tree git is given, a backend file from elsewhere, and what foreach runs: `%s` → %s', (source, expected) => {
   expect(check(source, recommended, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
 });
+
+test.each<[string, Decision]>([
+  ['git -C ../outside config --file x a.b c', 'deny'],
+  ['git -C /etc config --file profile.d/x.sh a.b c', 'deny'],
+  ['git -C ../outside/w archive -o x.tar HEAD', 'deny'],
+  ['git -C $d archive -o x.tar HEAD', 'ask'],
+  ['bun build --cwd ../outside a.ts --outdir o', 'deny'],
+  ['git --git-dir=../outside/w/.git commit -m x', 'ask'],
+  ['git clone https://example.com/r.git ../outside/x', 'deny'],
+  ['git clone https://example.com/o/outside.git', 'allow'],
+  ['git clone --separate-git-dir=../outside/gd https://example.com/r.git y', 'deny'],
+  ['git init ../outside/x', 'deny'],
+  ['git init --separate-git-dir ../outside/gd y', 'deny'],
+  ['git bundle create ../outside/x.bundle HEAD', 'ask'],
+  ['git checkout-index -a --prefix=../outside/', 'ask'],
+  ['gawk -i inplace 1 ../outside/x', 'deny'],
+  ['curl -O --output-dir ../outside https://example.com/a', 'deny'],
+  ['git archive -o x.tar HEAD', 'allow'],
+  ['git init', 'allow'],
+])('a write under a rule on a place outside: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'allow', rules: [deny({ writes: ['/home/u/outside', '/home/u/outside/**', '/etc', '/etc/**'] })] };
+  expect(check(source, policy, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['cd ~ && curl -O https://example.com/.bashrc', 'deny'],
+  ['cd ~ && wget https://example.com/.bashrc', 'deny'],
+  ['curl -O https://example.com/a.txt', 'allow'],
+  ['wget https://example.com/a.txt', 'allow'],
+])('curl -O and wget write a file named as the URL ends: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'allow', rules: [deny({ writes: ['~/.bashrc'] })] };
+  expect(check(source, policy, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['git branch -D foo', 'deny'],
+  ['git tag -d v1', 'deny'],
+  ['git bundle create x.bundle HEAD', 'ask'],
+  ['cargo logout', 'deny'],
+  ['git branch', 'allow'],
+  ['git tag -l', 'allow'],
+])('deleting a ref is a deletion, and a git command with no spec may be one: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'allow', rules: [deny({ effects: ['fs:delete'] })] };
+  expect(check(source, policy, home).decision).toBe(expected);
+});

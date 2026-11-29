@@ -3623,6 +3623,16 @@ class Walker {
     }
     // A program changes directory as the kernel does: `link/..` is up from where the symlink leads.
     const cwd = parsed.cwd?.kind === 'static' ? this.openedPath(call.cwd, parsed.cwd.value, call.home) : parsed.cwd ? undefined : call.cwd;
+    // What it names, it names from there (`git -C ../x config --file f`): but tar, whose archive is opened from here.
+    if (parsed.cwd && program !== 'tar') {
+      const placed = (arg: Arg): Arg => {
+        if (arg.kind !== 'static' || /^[/~]/.test(arg.value)) return arg;
+        const path = cwd === undefined ? undefined : resolvePath(cwd, arg.value, call.home);
+        return path === undefined ? dynamicArg('…', 'placeholder', false, '') : { kind: 'static', value: path };
+      };
+      parsed.writes = parsed.writes.map(placed);
+      parsed.reads = parsed.reads.map(placed);
+    }
     // Project code is the code of the project where the script starts: elsewhere (`npm --prefix /tmp/x test`,
     // `cd .. && cargo build`), it's another project's, from a place no one vouched for.
     // Where it really is, too: a symlink under the project (`cd link`) may lead out of it.
@@ -3651,9 +3661,10 @@ class Walker {
         (place) => place === true || outside(place.kind === 'static' ? resolvePath(cwd, place.value, call.home) : undefined),
       );
       if (outside(cwd) || elsewhere) parsed.effects.add('exec:file');
-      // A command that writes the work tree writes the one it's given (`--work-tree=.git/hooks switch main`).
+      // A command that writes the work tree writes the one it's given (`--work-tree=.git/hooks switch main`), and the
+      // repository it's given.
       if (parsed.effects.has('fs:write')) {
-        for (const place of parsed.options['--work-tree'] ?? []) {
+        for (const place of [...(parsed.options['--work-tree'] ?? []), ...(parsed.options['--git-dir'] ?? [])]) {
           if (place === true) continue;
           const base = place.kind === 'static' ? place.value.replace(/\/+$/, '') : undefined;
           parsed.writes.push(dynamicArg(`${base ?? '…'}/…`, 'placeholder', false, base === undefined ? '' : `${base}/`));

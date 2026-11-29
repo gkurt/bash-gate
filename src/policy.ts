@@ -212,7 +212,9 @@ export function matchRule(rule: Rule, invocation: Invocation, start: Start = {})
   if (rule.options && result > 0) and(matchOptions(rule.options, invocation, all));
   if (rule.args && result > 0) and(matchPaths(rule.args, invocation.positionals, invocation, all, start));
   // A program with no spec may write files no one can name (`install x ~/.bashrc`), and have any effect: they may be any.
-  const unnamed = invocation.kind === 'external' && !invocation.specified;
+  // So may a git command the spec doesn't have (`git bundle create`, `git pack-objects`): git has some 150.
+  const unlisted = invocation.program !== null && foldProgram(invocation.program) === 'git' && invocation.unknownSubcommand !== undefined;
+  const unnamed = invocation.kind === 'external' && (!invocation.specified || unlisted);
   const unsure = (tri: Tri): Tri => (!unnamed ? tri : all ? (Math.min(tri, 1) as Tri) : (Math.max(tri, 1) as Tri));
   // A word that may be an option may be one that writes its value (`curl $o /etc/x` with `o=-o`): any word may be written.
   const hidden = (globs: string[], tri: Tri): Tri => {

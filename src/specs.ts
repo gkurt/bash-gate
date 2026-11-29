@@ -965,6 +965,26 @@ export function tagWithoutMessage(parsed: Parsed): boolean {
   return parsed.positionals.length > 0 && !lists.some((name) => parsed.options[name]) && !given(parsed, '--message', '--file');
 }
 
+/** A branch or tag is a file under `.git`: deleting one deletes it, and making, moving or copying one writes it. */
+function refEffects(parsed: Parsed): void {
+  if (parsed.options['--delete']) parsed.effects.add('fs:delete');
+  const lists = [
+    '--list',
+    '--delete',
+    '--verify',
+    '--contains',
+    '--no-contains',
+    '--merged',
+    '--no-merged',
+    '--points-at',
+    '--show-current',
+  ];
+  const edits = ['--move', '--copy', '--force', '--set-upstream-to', '--unset-upstream', '--edit-description'].some(
+    (name) => parsed.options[name],
+  );
+  if (edits || (parsed.positionals.length > 0 && !lists.some((name) => parsed.options[name]))) parsed.effects.add('fs:write');
+}
+
 /** `git reflog expire`, `delete` and `drop` remove entries: a stash is one. */
 function finishReflog(parsed: Parsed): void {
   const first = parsed.positionals[0];
@@ -1408,7 +1428,29 @@ const git: CommandSpec = {
         o('-c= --config=', { role: 'config' }),
         o('-u= --upload-pack=', { effects: ['exec:arbitrary'] }),
         o('--template=', { effects: ['exec:project'] }),
+        o('--separate-git-dir=', { role: 'write' }),
+        '--reference=',
+        '--reference-if-able=',
+        '-j= --jobs=',
+        '--shallow-since=',
+        '--shallow-exclude=',
+        '--server-option=',
+        '--bundle-uri=',
+        '--revision=',
       ),
+      // The clone is made in the directory it's given, or one named after the repository's last name.
+      finish(parsed) {
+        const [repository, directory] = parsed.positionals;
+        if (directory) parsed.writes.push(directory);
+        if (directory || !repository) return;
+        const name = staticValue(repository)
+          ?.replace(/\/+$/, '')
+          .replace(/\/\.git$/, '')
+          .replace(/\.(git|bundle)$/, '')
+          .split(/[/:]/)
+          .pop();
+        parsed.writes.push(name ? { kind: 'static', value: name } : dynamicArg('…', 'placeholder', false, ''));
+      },
     },
     checkout: {
       abbreviations: true,
@@ -1514,6 +1556,7 @@ const git: CommandSpec = {
           (parsed.options[long] ??= []).push(true);
           (parsed.options['--force'] ??= []).push(true);
         }
+        refEffects(parsed);
       },
     },
     tag: {
@@ -1547,6 +1590,7 @@ const git: CommandSpec = {
       ),
       // An annotated tag without a message opens the editor.
       finish(parsed) {
+        refEffects(parsed);
         // `tag.gpgSign` makes every tag it creates a signed one: `-c` here, or the repository's (`signsTags`).
         const signs = parsed.configs.some((config) => config.kind === 'dynamic' || signsTags(config.value));
         const annotated = given(parsed, '--annotate', '--sign', '--local-user', '--trailer');
@@ -1785,7 +1829,20 @@ const git: CommandSpec = {
     init: {
       abbreviations: true,
       effects: ['fs:write'],
-      options: opts('--bare', '-b= --initial-branch=', o('--template=', { effects: ['exec:project'] })),
+      options: opts(
+        '--bare',
+        '-q --quiet',
+        '-b= --initial-branch=',
+        '--object-format=',
+        '--ref-format=',
+        '--shared=?',
+        o('--template=', { effects: ['exec:project'] }),
+        o('--separate-git-dir=', { role: 'write' }),
+      ),
+      // The repository is made in the directory it's given, or here.
+      finish(parsed) {
+        parsed.writes.push(...(parsed.positionals.length > 0 ? parsed.positionals : [{ kind: 'static' as const, value: '.git' }]));
+      },
     },
     bisect: {
       effects: ['fs:write'],
@@ -4804,6 +4861,13 @@ function placeCopies(parsed: Parsed, all: boolean): void {
   }
 }
 
+/** The name a URL's last part gives the file it's saved as: empty for none, `undefined` when it's only known at run time. */
+function urlName(url: Arg): string | undefined {
+  if (url.kind !== 'static') return undefined;
+  const path = url.value.replace(/[?#].*$/, '').replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '');
+  return path.split('/').pop() ?? '';
+}
+
 /** `chmod mode file…`: the first positional isn't a path. */
 const ownership: CommandSpec = {
   abbreviations: true,
@@ -5784,7 +5848,10 @@ const programs: Record<string, CommandSpec> = {
       }),
       ...each('new init', { options: cargoNew, effects: ['fs:write'], positionals: 'write' }),
       ...each('add remove|rm update fetch vendor package', { options: cargoOptions, effects: ['network', 'fs:write'] }),
-      ...each('search info publish login logout owner yank', { options: cargoOptions, effects: ['network'] }),
+      ...each('search info publish owner yank', { options: cargoOptions, effects: ['network'] }),
+      // They write and remove the token in `$CARGO_HOME/credentials.toml`.
+      login: { options: cargoOptions, effects: ['network', 'fs:write'] },
+      logout: { options: cargoOptions, effects: ['network', 'fs:write', 'fs:delete'] },
       ...each('install uninstall', { options: cargoOptions, effects: ['network', 'fs:write', 'exec:arbitrary'] }),
     },
     finish(parsed) {
@@ -6493,6 +6560,15 @@ const programs: Record<string, CommandSpec> = {
           : /^\/+inet[46]?(\/|$)/.test(arg.prefix) ||
             (arg.prefix === '' && /^[\w-]*$/.test((knownEnd(arg.text) ?? '.').split('/').at(-1)!));
       if (parsed.positionals.some(socket)) parsed.effects.add('network');
+      // gawk's `inplace` extension rewrites each input file, keeping a backup under a suffix when it's given one.
+      if (
+        (parsed.options['--include'] ?? []).some(
+          (value) => value === true || value.kind === 'dynamic' || /(^|\/)inplace(\.awk)?$/.test(value.value),
+        )
+      ) {
+        parsed.effects.add('fs:write');
+        parsed.writes.push(...parsed.positionals, dynamicArg('…', 'placeholder', false, ''));
+      }
       if (['--file', '--source', '--include', '--exec'].some((name) => parsed.options[name] !== undefined)) return;
       const [program] = parsed.positionals;
       if (!program) return;
@@ -6778,6 +6854,15 @@ const programs: Record<string, CommandSpec> = {
           .flatMap((key) => parsed.options[key] ?? [])
           .filter((value): value is Arg => value !== true);
       const anything = dynamicArg('…', 'placeholder', false, '');
+      // `-O` writes a file named as the URL's last part is, here or in `--output-dir`.
+      if (parsed.options['--remote-name']) {
+        const into = parsed.options['--output-dir']?.at(-1);
+        const dir = into === undefined ? '' : into !== true && into.kind === 'static' ? `${into.value.replace(/\/+$/, '')}/` : undefined;
+        for (const url of parsed.positionals) {
+          const name = urlName(url);
+          parsed.writes.push(dir === undefined || !name ? anything : { kind: 'static', value: dir + name });
+        }
+      }
       // A value read from a file: `@file` (`-d @f`, `-H @f`, `-w @f`), `--data-urlencode name@f`, a form's `name=@f` or
       // `name=<f`.
       const fileValues: [string, RegExp][] = [
@@ -6843,6 +6928,19 @@ const programs: Record<string, CommandSpec> = {
       if (parsed.unknownOptions.length > 0) {
         parsed.effects.add('exec:arbitrary');
         parsed.writes.push(dynamicArg('…', 'placeholder', false, ''));
+      }
+      // With no `-O`, each URL is saved under its last part's name (`index.html` with none), here or in `-P` (with a
+      // number after it when that's taken, which is another file).
+      if (parsed.options['--output-document']) return;
+      const into = parsed.options['--directory-prefix']?.at(-1);
+      const dir = into === undefined ? '' : into !== true && into.kind === 'static' ? `${into.value.replace(/\/+$/, '')}/` : undefined;
+      for (const url of parsed.positionals) {
+        const name = urlName(url);
+        parsed.writes.push(
+          dir === undefined || name === undefined
+            ? dynamicArg('…', 'placeholder', false, '')
+            : { kind: 'static', value: dir + (name || 'index.html') },
+        );
       }
     },
   },

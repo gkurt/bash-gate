@@ -1693,3 +1693,31 @@ Costs: `echo … > .vscode/settings.json`, `cp x .vscode/tasks.json` and `mkdir 
 
 ## Decided: round 111's `git switch` over ignored files, 2026-11-29, see commit
 The user chose the recommendation: left as it is, and written down. THREAT_MODEL.md says a switch, checkout, merge or pull may overwrite an ignored, untracked file the other branch tracks and delete it on the way back (git's default `--overwrite-ignore`), that it isn't `fs:delete` and `recommended` allows it; the README's list of git forms points there. No code changed.
+
+## Differential run Q: the generated tests and sweeps at nightly counts on 77fa0fa, 2026-11-29, no commit
+The generated tests passed at nightly counts (2816 pass). The sweeps on seed 572870055 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered.
+
+## Round 115: the wrappers' option tables against the real programs (ninth loop, differential), 2026-11-29, no commit
+The reviewer (Opus) ran about 300 command lines of env, xargs, timeout, nice, nohup, stdbuf, watch 4.0.4, GNU time, the `time` keyword and find's `-exec`, `-execdir` and `-ok` under the tracer (coreutils 9.4, findutils 4.9.0). Confirmed nothing: no `allow` with `covered=false`, and no prediction that was right and refused.
+Agreeing: every value and optional-value option, cluster and abbreviation tried; `env -S` strings; where each stops reading options; xargs with and without a command and with `-I`; watch's joined words handed to `sh -c --`; find's terminators, `-ok` running on to the `;`, and tests that take `-exec` as their value.
+Rejected or left: predictions for forms the real program refuses (`timeout --v`, `env -0 ls`, watch's `-s` and `-f`, which 4.0.4 lacks): supersets. `nice -5 ls` asks.
+
+## Round 118: writes and deletions the specs report, for policies of one's own (ninth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) ran about 450 command lines through three one-rule policies (`deny` on `writes` of a place outside, on `fs:write`, on `fs:delete`) and the gaps for real in sandboxes. `recommended` asks about nearly all of them by other effects; these are for policies with rules of their own (the pass round 113 left). I re-ran git under `-C`, `bundle`, `init`, `clone`, `gawk -i inplace` and `tag -d` (`r118confirm.sh`). The new match.test cases fail on 77fa0fa.
+Confirmed and fixed:
+- `git -C ../outside config --file x a.b c` wrote `outside/x` with `writes=["x"]` placed in the project (also `archive -o`, `diff --output`, `worktree add`, and `bun build --cwd ../outside --outdir o`): the invocation kept the script's directory. → What a program names after it changes directory is placed there, or is only known at run time when the directory is; tar's archive is still opened from where it started. `--git-dir` is a write for a git command that writes.
+- `git clone URL ../outside/x`, `git init ../outside/x` and `--separate-git-dir=…` had `fs:write` and `writes=[]`. → The directory is a write: the one given, or the repository's last name, or `.git`.
+- `git bundle create ../outside/x.bundle HEAD`, `git checkout-index -a --prefix=../outside/`, `git fast-export --export-marks=`, `git pack-objects`, `git merge-file` and `git read-tree -u --reset` had no effects at all: the spec doesn't have them. → A git command the spec doesn't have may match a deny or ask rule on writes, outputs or effects, as a program with no spec does.
+- `git branch -D foo` and `git tag -d v1` had `effects=[]`. → `fs:delete`, and `fs:write` for making, moving or copying one.
+- `gawk -i inplace '{…}' ../outside/x` had `fs:read` and `writes=[]`. → It writes its input files.
+- `cd ~ && curl -O http://h/.bashrc` and `wget http://h/.bashrc` wrote `~/.bashrc` with `writes=[]`. → The file is named as the URL's last part is (`index.html` with none), in `--output-dir` or `-P`.
+- `cargo login` and `logout` had `network` only. → `fs:write`, and `fs:delete` for logout.
+Rejected or left:
+- `git switch`, `reset --hard` and `restore` delete files the other commit lacks, with `fs:write` and no `fs:delete`: rewriting the work tree is `fs:write`, and `fs:delete` on every switch would make `recommended` ask about `git switch main`.
+- `python3 -m zipfile -e a.zip ../outside`, `-m venv`, `-m json.tool IN OUT`: `exec:project`, which stands for code no one read.
+- `cargo build` writing `target/` and `Cargo.lock` with only `exec:project`: what project code writes without naming it is its own.
+- `bun remove`, `bun pm cache rm` (run), and npm's and pnpm's `ci`, `prune`, `uninstall` (not installed) delete `node_modules` entries without `fs:delete`; `npm login` writes `~/.npmrc` with `network` only; `kubectl cp` and `terraform -chdir`, `state rm`, `-state=` (not installed). Each is listed for a pass over those specs.
+- `shred` without `-u` has `fs:delete` and no `fs:write`; `mv` has no `fs:delete` for its source.
+Costs: under a rule on writes, `git clone URL` names the directory it makes, and a git command the spec lacks asks. No everyday verdict moved.
+Needs a decision:
+- Whether the package managers' removals (`npm uninstall`, `npm ci`, `npm prune`, `pnpm remove`, `bun remove`) are `fs:delete`: `recommended` asks about `fs:delete`, so each would ask where the ones without `network` are allowed today. My recommendation: leave them `fs:write`, as what they remove is what they installed.
