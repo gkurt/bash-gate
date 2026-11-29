@@ -5657,8 +5657,8 @@ const programs: Record<string, CommandSpec> = {
     },
   },
   cargo: {
-    // `cargo publish --dry-run` still builds the package.
-    dryRun: { options: ['--dry-run'] },
+    // `cargo publish --dry-run` still builds the package, and `cargo add --dry-run --git URL` still calls the host.
+    dryRun: { options: ['--dry-run'], keeps: (parsed) => (given(parsed, '--git', '--registry') ? ['network'] : []) },
     // Every command reads the project's `.cargo/config.toml`, whose aliases and `rustc-wrapper` run code, and those
     // that build run its build scripts and macros.
     effects: ['exec:project'],

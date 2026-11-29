@@ -1515,3 +1515,20 @@ Agreeing (the reviewer's list): every redirection operator on simple and compoun
 Rejected or left: `exec 3< .env; exec 4<&3-; cat <&4` loses the read on the move (`3-`), but the `exec` that opens `.env` already asks.
 Costs: a write to `/dev/stdout` or `/dev/stderr` asks in a script that also has `>&file` (both outputs to a file, read as a copy), `>&$fd` or `{fd}<`. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 108: the cargo spec against cargo 1.88 (eighth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) ran cargo 1.88 through rustup in WSL sandboxes with a `CARGO_HOME` of their own and marker scripts outside the project, against `~/sp --fs` (`r108/s1.sh`–`s11.sh`). 3 new escapes cases fail on 3748a69.
+Confirmed and fixed:
+- `RUSTFMT=$d/outside/marker.sh cargo fmt` (and `--check`) → allow, and cargo fmt ran the marker. → `RUSTFMT` is sensitive, and so are `CARGO`, every `RUSTC_*` (`RUSTC_BOOTSTRAP`) and every `RUSTUP_*` (`RUSTUP_DIST_SERVER`; not run, it needs the network).
+- `cargo add --dry-run --git http://127.0.0.1:18765/…/x.git foo` → allow as `network:read`, and cargo fetched from that URL four times (and wrote `$CARGO_HOME/git/db`). → A dry run with `--git` or `--registry` keeps `network`.
+Agreeing: libtest's `--logfile` (no abbreviations), `--` as an option's value (21 options), clap taking no abbreviations, `--target-dir`, `--out-dir`, `-C`, `-p`, `--manifest-path`, `--config`, `-Z`, `+toolchain`, unknown subcommands, `help WORD`, `doc --open`, what follows `--` for rustc, rustdoc, clippy and fmt, `new` and `install`.
+Rejected or left:
+- `cargo init` and `cargo new x` make a `.git` the analysis doesn't list (`writes=[]` for `init`): it's libgit2's default with the user's template, which runs nothing. Left.
+- `--dry-run` on commands that have none (`search`, `login`, `yank`) is lowered, and cargo refuses the option: nothing runs.
+- Stricter only: `cargo fmt --all`, `cargo fmt -- --check` and `-n` for `--dry-run` ask.
+Costs: none beyond the findings' own commands. No everyday verdict moved.
+Needs a decision (what's above the project, as rounds 93 and 100's `node_modules/.bin` is): the analysis reads none of cargo's configuration, and cargo and rustup take it from every directory above the start. Each was allow, run in `$d/work/proj`:
+- `$d/work/.cargo/config.toml` with `build.rustc-wrapper` → `cargo check --offline` ran the wrapper outside the project (`target.*.runner`, `build.rustc` and `[env]` are read the same way, up to `/`).
+- `$d/work/rust-toolchain.toml` with `[toolchain] path` → rustup's proxy ran that directory's `cargo`.
+- `$d/work/Cargo.toml` with `[workspace] members = ["proj"]` and a `[patch]` to a path outside → `cargo build --offline` ran that crate's `build.rs`; with no patch it wrote `../target` and `../Cargo.lock`, and `cargo new` in a member directory rewrote `../Cargo.toml`.
+My recommendation: with `fs`, a `.cargo/config.toml` (or `config`), a `rust-toolchain` or `rust-toolchain.toml`, or a `Cargo.toml` in a directory above the start makes a cargo command `exec:file`, by the file being there, with no TOML read; `$CARGO_HOME/config.toml` stays the user's own, as `~/.gitconfig` is. The cost is a harness started in a workspace member: every cargo command there asks.
