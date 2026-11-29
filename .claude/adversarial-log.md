@@ -1655,4 +1655,28 @@ Rejected or left:
 Costs: a rule with subcommands now matches programs it didn't (`allow('docker ps')` allows `docker ps`); an allow rule on paths asks for a name with a backslash, or one ending in a dot or space. No everyday verdict moved.
 Needs a decision:
 - `.vscode/tasks.json` and `.vscode/settings.json` are written under allow: a `folderOpen` task runs when the folder is opened in VS Code. `recommended` guards the agent's own settings (`.claude`, `.mcp.json`) and not the editor's. My recommendation: ask about `.vscode/tasks.json` and `.vscode/settings.json`, as the agent's settings are.
-- Fuzz harness: a background job under `set -m` could still be writing its log as Bash exited (seed -1941050624, two replays in five). The harness now waits up to two seconds for it; no analysis change.
+Note, on the fuzz harness and not the analysis: a background job under `set -m` could still be writing its log as Bash exited (mutated seed -1941050624, failing two replays in five). The harness now waits up to two seconds for it.
+
+## Differential run P: the generated tests and sweeps at nightly counts on ec83f9e, 2026-11-29, see commit
+The generated tests passed at `BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000` (2804 pass). The sweeps on seed 40626300 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered.
+
+## Summary: rounds 105–114 and runs N–P (eighth loop), 2026-11-29
+Thirteen entries: rounds 105–114 (round 107, redirections, stopped by safeguards after one finding and not retried) and runs N, O and P. Every round confirmed something, so the loop ended on its count, not on two empty rounds. Commits on main: 3748a69 (107, run N), 6657714 (108), 5eb4d5d (105), 2491285 (106), a63e581 (110), 49c8665 (111, run O), ea5a4e0 (109), dddafdc (112), 9e80111 (114), ec83f9e (113), and the commit that carries this summary.
+What they fixed:
+- Specs: column, expand, unexpand, strings, uniq, ps, mv's backups, xxd, tar and rsync; a long option matched by its start no longer hides the word after it.
+- git: `checkout WORD` as a path, pathspec files, `cat-file --batch`, `add -f` of a directory, `remote.<name>.proxy` and `http.curloptResolve`, `reflog write`, the work tree it's given, and `submodule foreach`.
+- cargo and terraform: `RUSTFMT`, a dry run of `cargo add --git`, and a backend file from outside the project.
+- Shell state: the integer attribute given after a value, a computed variable unset or made local, a quoted list's subscripts, `alias -p` with no alias, and an attribute taken away through a nameref.
+- Redirections: `/dev/stdout` after `{fd}<` and a copy of any descriptor past 2.
+- Sensitive variables: gawk's persistent heap, man's and groff's, gh's telemetry and state, cargo's fix mode, JavaScriptCore's, ps's personality, `_POSIX2_VERSION`.
+- Policy: a rule's subcommands on a program's first operands, writes behind a word that may be an option, and allow rules on paths Windows reads as another.
+- Tracer: `~+`, `~-` and `~user`, and names that aren't UTF-8 under a glob.
+The runs found one mismatch (O: `unset SECONDS` covered by the wrong kind of finding, from round 106's own fix) and one harness race; N and P found none, and the sweeps none.
+Open decisions:
+- Round 87: tracked secret files that `git diff`, `show`, `log -p` and `grep` print.
+- Rounds 93 and 100: a `node_modules/.bin` above the project on a package script's PATH; a symlink out of the project among the files a test runner collects.
+- Round 99: `tsc -p .` emitting beside imports from outside the project (moves the everyday `npm run build`).
+- Round 108: cargo's and rustup's configuration above the project (`.cargo/config.toml`, `rust-toolchain.toml`, a parent workspace). Recommendation: `exec:file` when one is there.
+- Round 111: `git switch` overwriting and deleting ignored files the other branch tracks (moves the everyday `git switch main`). Recommendation: leave it and say so in THREAT_MODEL.
+- Round 113: `.vscode/tasks.json` and `.vscode/settings.json` written under allow. Recommendation: ask, as for the agent's own settings.
+- Round 114: what `enforce` refuses after an approved ask (`#!`-less scripts under a wrapper, a failed `PATH` try, code `BASH_ENV` runs), and recording `exec -a`'s name and a quoted tilde on the invocation.
