@@ -285,6 +285,8 @@ while os.waitpid(sub, os.WNOHANG) == (0, 0):
     fresh();
     const tilde = await run('ls ~ >/dev/null', options({ env: { PATH: '/usr/bin:/bin', HOME: work } }));
     expect(tilde.execs.map(({ covered, refused }) => [covered, refused])).toEqual([[true, false]]);
+    const others = await run('ls -d ~+ ~root >/dev/null', options({ env: { PATH: '/usr/bin:/bin', HOME: work } }));
+    expect(others.execs.map(({ covered, refused }) => [covered, refused])).toEqual([[true, false]]);
     const dash = await run('flock lk -c "true"', options({ env: { PATH: '/usr/bin:/bin', SHELL: '/bin/dash' } }));
     expect(dash.execs.filter(({ refused }) => refused)).toEqual([]);
   });
@@ -360,10 +362,15 @@ while os.waitpid(sub, os.WNOHANG) == (0, 0):
     }
   });
 
-  test('arguments that are no UTF-8 are covered only by code no one saw', async () => {
+  test('arguments that are no UTF-8 are covered only by code no one saw, or by a word only known at run time', async () => {
     fresh();
-    const result = await run("/usr/bin/echo $'\\xfe'", options({ analysis: analyze("/usr/bin/echo $'\\xff'", { cwd: work }) }));
+    const result = await run("/usr/bin/echo $'\\xfe'", options({ analysis: analyze("/usr/bin/echo '�'", { cwd: work }) }));
     expect(result.execs.map(({ refused }) => refused)).toEqual([true]);
+    // A glob stands for any name, one that's no UTF-8 too.
+    fresh();
+    writeFileSync(Buffer.concat([Buffer.from(join(work, 'a')), Buffer.from([0xff])]), '');
+    const globbed = await run('ls *', options());
+    expect(globbed.execs.map(({ refused }) => refused)).toEqual([false]);
   });
 
   test('find passes as many paths as fit to a command ended by {} +', async () => {

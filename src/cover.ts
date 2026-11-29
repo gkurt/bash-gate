@@ -61,9 +61,12 @@ function predicts(invocation: Invocation, argv: string[], anyProgram: boolean): 
  */
 function same(value: string, word: string, home: string | undefined): boolean {
   if (value === word) return true;
-  if (value !== '~' && !value.startsWith('~/')) return false;
-  const rest = value.slice(1);
-  return home === undefined ? word.startsWith('/') && word.endsWith(rest) : word === `${home}${rest}`;
+  if (!value.startsWith('~')) return false;
+  // `~+`, `~-` and `~user` are a directory only known at run time, when Bash expands them at all.
+  const slash = value.indexOf('/');
+  const rest = slash === -1 ? '' : value.slice(slash);
+  const named = slash === -1 ? value.length > 1 : slash > 1;
+  return home === undefined || named ? word.startsWith('/') && word.endsWith(rest) : word === `${home}${rest}`;
 }
 
 /** The positions in `words` each prefix of the pattern may reach, a step at a time: no backtracking over split words. */

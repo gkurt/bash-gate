@@ -221,10 +221,19 @@ class Session {
     const judged = judge(this.analysis, via, [file, ...argv.slice(1)], { path, ...this.where });
     // A program may act on the name it's started under (`exec -a pkill pgrep`): that name must be predicted too.
     const name = basename(argv[0] ?? file);
-    // Bytes that aren't UTF-8 read as U+FFFD, which stands for any of them: only unseen code covers those.
+    // Bytes that aren't UTF-8 read as U+FFFD, which stands for any of them: only unseen code covers those, or a word
+    // only known at run time (`ls *`), which no text of the analysis with a U+FFFD of its own may be taken for.
     const garbled = [path, ...argv].some((text) => text.includes('�'));
+    const literal = this.analysis.invocations.some((invocation) =>
+      [
+        invocation.program ?? '',
+        invocation.path ?? '',
+        ...invocation.argv.map((arg) => (arg.kind === 'static' ? arg.value : arg.prefix)),
+      ].some((text) => text.includes('�')),
+    );
     const named = name === file || judge(this.analysis, via, [name, ...argv.slice(1)]).covered;
-    const covered = garbled ? this.analysis.findings.some((finding) => unseen.has(finding.kind)) : judged.covered && named;
+    const predicted = judged.covered && named;
+    const covered = garbled ? this.analysis.findings.some((finding) => unseen.has(finding.kind)) || (predicted && !literal) : predicted;
     const { next } = judged;
     const refused = this.mode === 'enforce' && !covered;
     this.execs.push({ pid, path, argv, via, covered, refused });

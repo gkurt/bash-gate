@@ -1620,3 +1620,18 @@ Rejected or left:
 - `git fetch origin feature:HEAD` makes a branch named `HEAD`: confusing, and it moves no ref.
 Costs: none beyond the findings' own commands. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 114: src/cover.ts and src/trace/ against real execs (eighth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) ran about 60 scripts under the tracer in `trace` and `enforce` mode, with a script file without `#!` as the exec no one predicted. Three loose and five strict mismatches; only two come with an allow verdict, both strict. The two new trace.test checks fail on dddafdc.
+Confirmed and fixed:
+- `ls -d ~+ ~root` → allow, and `enforce` refused it (`covered=false`): only `~` and `~/x` covered their expansion. → `~+`, `~-` and `~user`, with or without a path after, cover an absolute path with the same end.
+- `ls *` beside a file whose name isn't UTF-8 → allow, and `enforce` refused it: such an argument was covered only by an unseen finding. → A word only known at run time covers it too, while no text of the analysis holds a U+FFFD of its own (which would stand for any bytes). The older check now uses a static U+FFFD, which is still refused.
+Rejected or left (each with an ask verdict already):
+- Loose: `(exec -a foo ls -d .)` is `unplaced`, so its prediction covers any program with those arguments (`cat -d .` from a script file): the file is still `ls`, and only the name differs. Keeping the file exact needs the name `exec -a` gives recorded on the invocation, a change to its shape.
+- Loose: a quoted `'~'` covers `$HOME` (the analysis keeps `'~'` and `~` as the same text), and with HOME not known any absolute path. Telling them apart is a change to `Arg`.
+- Loose by design: one unseen finding (`$((n+1))` on a substituted value) covers every exec of the script.
+- Strict: a script with no `#!` under a wrapper (`timeout 5 ./s`) is refused at glibc's `/bin/sh ./s`; a wrapper's failed `PATH` try under a changed `PATH` is refused with EPERM, which ends `execvp`'s search; code `BASH_ENV` runs is refused after a `sensitive-variable` finding. Each makes `enforce` refuse what a user approved; none lets an exec through.
+Agreeing: xargs, `find -exec`, env, timeout, nice, nohup, stdbuf, setsid, time, flock, script and watch in every form tried, shells with options, relative paths after `cd`, traps, aliases, functions, loops, here-documents, substitutions, globs, braces, empty arguments and ones with a newline, a process that execs twice.
+Costs: none.
+Needs a decision:
+- Whether `enforce` should run what an approved `ask` covers only by a finding (the three strict cases above): today it refuses them. My recommendation: record `exec -a`'s name and a quoted tilde on the invocation in the next breaking change, and let the supervisor leave a failed `PATH` try to the kernel when the file isn't there.
