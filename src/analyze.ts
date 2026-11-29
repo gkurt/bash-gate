@@ -625,6 +625,12 @@ function recursiveRead(
     return magic.length > 0 ? { roots: magic, hidden: false, include: [] } : undefined;
   }
   const command = parsed.subcommands[0];
+  // `git add -f` stages what's ignored too, where `git diff --cached` prints it: each file under what it names, or
+  // under the working directory for `-A`.
+  if (program === 'git' && command === 'add') {
+    if (!unknown && !parsed.options['--force']) return undefined;
+    return { roots: parsed.positionals.length > 0 ? parsed.positionals : [{ kind: 'static', value: '.' }], hidden: true, include: [] };
+  }
   if (program !== 'git' || (command !== 'grep' && command !== 'diff')) return undefined;
   if (!parsed.maybeOptions && !parsed.unknownOptions.some((name) => /^--(no-index|untracked|no-exclude-standard)$/.test(name)))
     return undefined;
@@ -1131,9 +1137,10 @@ class Walker {
    * Whether `git checkout WORD`, from `cwd`, may take WORD as a path: something of that name is there (or may be), and
    * no branch, tag, remote branch or ref in the repository found from `cwd` has it (or one may not). Only with files.
    */
-  checksOutPath(word: string, cwd: string | undefined, call: Call): boolean {
+  checksOutPath(word: string, cwd: string | undefined, call: Call, guess: boolean): boolean {
     const files = this.files;
-    if (!files) return false;
+    // With none, a word that ends as a file's name does (`README.md`, `src/main.ts`) may be one.
+    if (!files) return /\.[A-Za-z]\w{0,7}$/.test(word);
     const path = resolvePath(cwd, word, call.home);
     if (path === undefined) return true;
     const there = files.realpath(path);
@@ -1154,13 +1161,14 @@ class Walker {
       const packed = files.readFile(`${git}/packed-refs`);
       if (config === undefined || packed === undefined) return true;
       const remotes = [...(config ?? '').matchAll(/^\s*\[\s*remote\s+"([^"]*)"\s*\]/gm)].map((match) => match[1]!);
-      const refs = [word, `refs/heads/${word}`, `refs/tags/${word}`, ...remotes.map((remote) => `refs/remotes/${remote}/${word}`)];
+      // A remote's branch counts only while git guesses (`--no-guess`, `checkout.guess`).
+      const guessed = guess && !/^\s*guess\s*=/im.test(config ?? '') ? remotes.map((remote) => `refs/remotes/${remote}/${word}`) : [];
+      const refs = [`refs/${word}`, `refs/heads/${word}`, `refs/tags/${word}`, `refs/remotes/${word}`, ...guessed];
       const packedRefs = new Set((packed ?? '').split('\n').map((line) => line.split(' ')[1]));
-      return !refs.some((ref) => {
-        if (packedRefs.has(ref)) return true;
-        const text = files.readFile(`${git}/${ref}`);
-        return text !== null;
-      });
+      if (refs.some((ref) => packedRefs.has(ref) || files.readFile(`${git}/${ref}`) !== null)) return false;
+      // A file of that name in the git directory is a ref only when it holds one (`ORIG_HEAD`): `config` and `index` don't.
+      const own = files.readFile(`${git}/${word}`);
+      return own !== undefined && !(own !== null && /^([0-9a-f]{40,64}|ref: \S.*)\s*$/.test(own));
     }
     return true;
   }
@@ -3090,8 +3098,14 @@ class Walker {
             // `local PATH` leaves PATH empty in the function: commands are looked up in the working directory.
             if (sensitive.test(variable))
               this.finding(ctx, 'sensitive-variable', `${name} ${variable} unsets it inside the function`, call.span);
-            if (computedNumber(variable))
-              this.finding(ctx, 'sensitive-variable', `${name} ${variable} makes a variable Bash computes an ordinary one`, call.span);
+            if (computedNumber(variable)) {
+              this.finding(
+                ctx,
+                'dynamic-arithmetic',
+                `${name} ${variable} is an ordinary variable after, which arithmetic evaluates`,
+                call.span,
+              );
+            }
             // Maybe local already, it may keep the value it has, and what the return puts back is only known at run time.
             const already = frame.unknown.has(variable);
             if (!already) {
@@ -3269,7 +3283,8 @@ class Walker {
           // back nothing.
           // Unset, a variable Bash computes (`SECONDS`, `RANDOM`) is an ordinary one: what's assigned to it is what it holds.
           if (!functions && computedNumber(value))
-            this.finding(ctx, 'sensitive-variable', `unset ${value} makes a variable Bash computes an ordinary one`, call.span);
+            this.finding(ctx, 'dynamic-arithmetic', `unset ${value} is an ordinary variable after, which arithmetic evaluates`, call.span);
+
           const own = state.frames.at(-1);
           const hidden = ctx.calls.length > 0 && !own?.locals.has(value);
           if (hidden) for (const frame of state.frames) if (frame !== own && frame.locals.delete(value)) frame.unknown.add(value);
@@ -3652,7 +3667,15 @@ class Walker {
       parsed.positionals.length === 1 &&
       word?.kind === 'static' &&
       !parsed.options['--force'] &&
-      this.checksOutPath(word.value, cwd, call)
+      this.checksOutPath(
+        word.value,
+        cwd,
+        call,
+        !parsed.unknownOptions.includes('--no-guess') &&
+          !(parsed.options['-c'] ?? []).some(
+            (value) => value === true || value.kind === 'dynamic' || /^checkout\.guess\b/i.test(value.value),
+          ),
+      )
     )
       (parsed.options['--force'] ??= []).push(true);
     const recorded = this.emit(ctx, call, program, 'external', argv, parsed, path);

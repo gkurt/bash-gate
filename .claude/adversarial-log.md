@@ -1569,3 +1569,26 @@ Rejected or left:
 - After `PWD` is set, `~+` is still read from the tracked directory; every way to set it is a `sensitive-variable` finding.
 Costs: none beyond the finding's own commands. No everyday verdict moved.
 Needs a decision: none.
+
+## Differential run O: the generated tests and sweeps at nightly counts on 2491285, 2026-11-29, see commit
+One failure, from round 106's own fix:
+- Mutated: `cmd=rm; $cmd y='a[$(ls int)]'; declare -i y; y=y; unset SECONDS; SECONDS='a[$(cat sec)]'; : $((SECONDS)); …` ran `cat sec`, which wasn't predicted (seed -1229498224). Round 106 made `unset SECONDS` a `sensitive-variable` finding, which asks but says nothing of code the analysis didn't see; the script it was tested with had another finding that did. → `unset` or `local` of a variable Bash computes is a `dynamic-arithmetic` finding, which covers what arithmetic evaluates after. A script in `test/scripts.ts` has it alone.
+The seed replays clean and the full suite passes. The sweeps on seed 59595460 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered.
+
+## Round 111: git's allowed write commands against git 2.54 (eighth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) ran add, switch, checkout, restore, stash, branch, tag, mv, rm, remote and the plumbing `recommended` allows against git 2.54 in sandbox repositories, with logging hooks and the tracer. I re-ran checkout of a file and of `config`, `add -fA`, `cat-file --batch` and a pathspec file (`r111confirm.sh`). 11 new escapes cases and the analyze.test checks fail on a63e581.
+Confirmed and fixed:
+- `git checkout README.md` (also `src/main.ts`, `-q README.md`) with no `fs` → allow, and git restored the file over uncommitted edits: only a word no branch can be named was a path. → Without `fs`, a single word that ends as a file name does (a dot and up to eight letters or digits, a letter first) may be a path: `--force`, which `recommended` asks about.
+- With `fs`, `git checkout config` (also `index`, `description`) → allow, restoring the tracked `config/`: `.git/config` being there made the word a ref. → A file of that name in the git directory is a ref only when it holds an object name or `ref:`.
+- With `fs`, `git checkout --no-guess feat` and `git -c checkout.guess=false checkout feat` → allow, restoring the file `feat`: `refs/remotes/origin/feat` counted as a ref, which git only uses while it guesses. → It counts unless `--no-guess`, a `-c checkout.guess`, or the repository's config sets `guess`.
+- `git add --pathspec-from-file=notes.txt --pathspec-file-nul` (and `git stash push`) with `notes.txt` a link to a key, or `.git/config` holding a token → allow with `reads=[]`, and git printed the file in its error. → `--pathspec-from-file` is an option of add, reset, rm and stash push, and a read.
+- `printf ':.env\n' | git cat-file --batch` and `git cat-file --batch-all-objects --batch` → allow, printing the secret blob. → `--batch` and `--batch-command` are `secrets:read`.
+- With `fs`, `git add -fA && git diff --cached` (also `git add -fN . && git diff`) → allow, printing an ignored `.env`. → `git add -f` reads each directory it's given whole (the working directory with none), as `git add -f .env` already was a secret read.
+Agreeing: branch, tag, switch and restore in every destructive spelling tried (short, clustered, abbreviated), stash's subcommands, rm, mv, remote, a moved work tree, filters and textconv, 15 spellings of `cat-file` of a secret, and the hooks each command fired against the table.
+Rejected or left:
+- Without `fs`, `git checkout Makefile` (a file with no extension) is still read as a branch: `git checkout main` can't be told from it.
+- `git add -fA` without `fs`, and `git add .` of a secret no `.gitignore` ignores: the first has no listing to read, the second is a tracked secret (round 87's open decision).
+- `git -C sub branch new` asks (the global `-C` read as branch's `--copy`): stricter only. A partial clone's lazy fetch on `git switch` reaches the remote the repository has.
+Costs: `git checkout WORD` with no `fs` asks for a branch or tag that ends like a file name (`release-1.x`, `fix.md`; `v1.2.3` doesn't); `git cat-file --batch` asks. No everyday verdict moved.
+Needs a decision:
+- `git switch other` (and `git checkout other`) replaced an ignored, untracked `.env` with the branch's tracked one, and switching back deleted it: git's default `--overwrite-ignore`. Catching it means asking about every switch to a branch whose tree isn't known, which moves the everyday `git switch main`. My recommendation: leave it, and say in THREAT_MODEL that a checkout may overwrite ignored files, as git takes them for disposable.

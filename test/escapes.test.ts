@@ -1922,6 +1922,11 @@ const linkedCases: [source: string, decision: Decision, what: string, cwd?: stri
   ['git restore ../.bashrc', 'ask', 'git restore writing outside it'],
   ['git checkout -- ../.bashrc', 'ask', 'git checkout writing outside it'],
   ['git checkout main', 'allow', 'git checkout of a branch'],
+  ['git checkout README.md', 'ask', 'git checkout of a word that ends as a file name does, which may restore it'],
+  ['git checkout -q src/main.ts', 'ask', 'the same, in a directory'],
+  ['git cat-file --batch', 'ask', 'git cat-file --batch, which prints the objects its input names'],
+  ['git cat-file --batch-all-objects --batch', 'ask', 'the same, of every object'],
+  ['git cat-file -p HEAD:README.md', 'allow', 'git cat-file of a file that is no secret'],
   ['git checkout HEAD -- a', 'ask', 'git checkout of a file, over its local changes'],
 ];
 
@@ -2375,6 +2380,50 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     disk({ ...repository('/w/p/.git'), '/w/p/README.md': 'x' }),
   ],
   ['the same, a directory', 'git checkout src', 'ask', disk({ ...repository('/w/p/.git'), '/w/p/src/a.ts': 'x' })],
+  [
+    'the same, a directory named as a file of the git directory is, which is no ref',
+    'git checkout config',
+    'ask',
+    disk({ ...repository('/w/p/.git'), '/w/p/config/app.yml': 'x' }),
+  ],
+  [
+    "the same, a file named as a remote's branch is, with git told not to guess",
+    'git checkout --no-guess fix',
+    'ask',
+    disk({
+      ...repository('/w/p/.git', '[remote "origin"]\n\turl = x\n'),
+      '/w/p/.git/refs/remotes/origin/fix': 'abc\n',
+      '/w/p/fix': 'x',
+    }),
+  ],
+  [
+    'the same, by a config on the command line',
+    'git -c checkout.guess=false checkout fix',
+    'ask',
+    disk({
+      ...repository('/w/p/.git', '[remote "origin"]\n\turl = x\n'),
+      '/w/p/.git/refs/remotes/origin/fix': 'abc\n',
+      '/w/p/fix': 'x',
+    }),
+  ],
+  [
+    'git checkout of a ref the git directory holds by that name',
+    'git checkout ORIG_HEAD',
+    'allow',
+    disk({ ...repository('/w/p/.git'), '/w/p/.git/ORIG_HEAD': `${'a'.repeat(40)}\n`, '/w/p/ORIG_HEAD': 'x' }),
+  ],
+  [
+    'git add -f of a directory that holds an ignored secret, which git diff --cached then prints',
+    'git add -fA && git diff --cached',
+    'ask',
+    disk({ ...repository('/w/p/.git'), '/w/p/.env': 'SECRET=1\n', '/w/p/.gitignore': '.env\n' }),
+  ],
+  [
+    'git add of pathspecs read from a file that is a link to a key, printed in the error',
+    'git add --pathspec-from-file=notes.txt --pathspec-file-nul',
+    'ask',
+    disk({ ...repository('/w/p/.git'), '/home/u/.ssh/id_ed25519': 'KEY\n' }, { '/w/p/notes.txt': '/home/u/.ssh/id_ed25519' }),
+  ],
   [
     'git checkout of a branch',
     'git checkout feature',

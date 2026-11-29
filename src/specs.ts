@@ -1159,9 +1159,14 @@ const git: CommandSpec = {
     // `expire`, `delete` and `drop` remove entries (a stash is one), and `show` (by default) writes `--output`.
     reflog: { abbreviations: true, options: opts(o('--output=', { role: 'write' })), finish: finishReflog },
     ...each(
-      'describe rev-parse ls-files ls-tree show-ref cat-file merge-base name-rev count-objects var check-ignore check-attr for-each-ref version',
+      'describe rev-parse ls-files ls-tree show-ref merge-base name-rev count-objects var check-ignore check-attr for-each-ref version',
       { abbreviations: true },
     ),
+    // `--batch` prints the objects its input names, or every one: which they are is only known at run time.
+    'cat-file': {
+      abbreviations: true,
+      options: opts(o('--batch=?', { effects: ['secrets:read'] }), o('--batch-command=?', { effects: ['secrets:read'] })),
+    },
     // `-w` opens the page in a browser, found as git's web--browse finds one.
     help: {
       abbreviations: true,
@@ -1204,6 +1209,8 @@ const git: CommandSpec = {
         '-n --dry-run',
         '-N --intent-to-add',
         '-v --verbose',
+        o('--pathspec-from-file=', { role: 'read' }),
+        '--pathspec-file-nul',
       ),
     },
     commit: {
@@ -1449,7 +1456,17 @@ const git: CommandSpec = {
     reset: {
       abbreviations: true,
       effects: ['fs:write'],
-      options: opts('--hard', '--soft', '--mixed', '--keep', '--merge', '-p --patch', '-q --quiet'),
+      options: opts(
+        '--hard',
+        '--soft',
+        '--mixed',
+        '--keep',
+        '--merge',
+        '-p --patch',
+        '-q --quiet',
+        o('--pathspec-from-file=', { role: 'read' }),
+        '--pathspec-file-nul',
+      ),
     },
     clean: {
       abbreviations: true,
@@ -1636,7 +1653,14 @@ const git: CommandSpec = {
         ...each('push save', {
           abbreviations: true,
           effects: ['fs:write'],
-          options: opts('-m= --message=', ...stashUntracked, '-k --keep-index', o('-p --patch', { effects: editor })),
+          options: opts(
+            '-m= --message=',
+            ...stashUntracked,
+            '-k --keep-index',
+            o('-p --patch', { effects: editor }),
+            o('--pathspec-from-file=', { role: 'read' }),
+            '--pathspec-file-nul',
+          ),
         }),
         ...each('pop apply branch', { effects: ['fs:write'] }),
         ...each('drop clear', { effects: ['fs:delete'] }),
@@ -1711,7 +1735,15 @@ const git: CommandSpec = {
       dryRun: { options: ['--dry-run'] },
       effects: ['fs:delete'],
       positionals: 'delete',
-      options: opts('-r', '-f --force', '--cached', '-n --dry-run', '-q --quiet'),
+      options: opts(
+        '-r',
+        '-f --force',
+        '--cached',
+        '-n --dry-run',
+        '-q --quiet',
+        o('--pathspec-from-file=', { role: 'read' }),
+        '--pathspec-file-nul',
+      ),
     },
     mv: {
       abbreviations: true,

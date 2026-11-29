@@ -156,6 +156,9 @@ describe('options', () => {
       'package/e.json',
     ]);
     expect(values(only('mv -b -S /x a b').writes)).toContain('b~');
+    expect(only('git checkout v1.2.3').options['--force']).toBeUndefined();
+    expect(only('git checkout README.md').options['--force']).toEqual([true]);
+    expect(values(only('git stash push --pathspec-from-file=list --pathspec-file-nul').reads)).toEqual(['list']);
     const xxd = only('xxd -ps .env out');
     expect(values(xxd.reads)).toContain('.env');
     expect(values(xxd.writes)).toEqual(['out']);
