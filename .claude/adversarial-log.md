@@ -1503,3 +1503,15 @@ Open decisions:
 - Rounds 93 and 100: a `node_modules/.bin` above the project on a package script's PATH (recommendation: `exec:file` outside the project and the workspace root).
 - Rounds 93 and 100: a symlink out of the project among the files a test runner collects.
 - Round 99: `tsc -p .` emitting beside imports from outside the project, which would move the everyday `npm run build` and `bun run build` from allow to ask.
+
+## Differential run N: the generated tests and sweeps at nightly counts on 44a6de9, 2026-11-29, no commit
+The generated tests passed at `BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000` (2696 pass). The sweeps on seed 216074298 (aliases 30000, words 50000, state 10000) found 0 mismatches and 0 uncovered.
+
+## Round 107: redirections and the paths they open against Bash 5.2 (eighth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) was stopped by safeguards after its report's one finding; per the loop's rules it wasn't retried or continued here. I re-ran the finding in sandboxed Bash, each form in its own shell (`r107confirm.sh`). 4 new escapes cases fail on 44a6de9.
+Confirmed and fixed:
+- `{ echo x >> /dev/stdout; } {fd}<.git/config >&10` → allow with no write, and Bash appended `x` to `.git/config` (also `/dev/stderr` with `2>&10`, `>&"10"`, and `: {fd}<.git/config` on an earlier line, since `{fd}<` stays open after its command): `{fd}<` takes descriptor 10, the copy puts the output on it, and Linux opens `/dev/stdout` again as that file for writing. The check for a script that may open its output for reading knew `N<`, `<>` and `>&3` to `>&9` only. → It also takes `{name}<` and a copy of any descriptor but 0, 1 and 2, quoted or only known at run time.
+Agreeing (the reviewer's list): every redirection operator on simple and compound commands and function definitions, the order of assignments and redirections, tildes, globs and `$'…'` in targets, `/dev/tcp` and `/dev/udp`, here-documents and here-strings with substitutions, `exec`'s descriptors through `/dev/fd` and `/proc/self/fd`, `cd` in every form, and symlinks with `fs` for writes and secret reads.
+Rejected or left: `exec 3< .env; exec 4<&3-; cat <&4` loses the read on the move (`3-`), but the `exec` that opens `.env` already asks.
+Costs: a write to `/dev/stdout` or `/dev/stderr` asks in a script that also has `>&file` (both outputs to a file, read as a copy), `>&$fd` or `{fd}<`. No everyday verdict moved.
+Needs a decision: none.
