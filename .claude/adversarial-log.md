@@ -1741,3 +1741,38 @@ Rejected or left: variables that hold credentials under names the list doesn't h
 Costs: none beyond the findings' own commands. No everyday verdict moved.
 Needs a decision:
 - Whether to add names to the list of secret variables: `DATABASE_URL`, `*_DSN`, `*_PASS`, `*_CONNECTION_STRING`, `*_WEBHOOK_URL`, `*_KEY_BASE64`/`_B64`, `*_JWT`. My recommendation: add them; `echo "$DATABASE_URL"` asking is the cost.
+
+## Round 119: command lookup against real Bash (ninth loop, differential), 2026-11-29, no commit
+The reviewer (Opus) ran about 330 scripts through the analysis and 45 allowed ones under the tracer (Bash 5.2): functions against programs (odd names, keyword and builtin names, definitions that survive or don't, lastpipe), `unset`, `command`, `builtin`, `exec`, the wrappers and `env`, POSIX mode, every way of setting PATH and `BASH_CMDS`, `enable`, `hash`, command names from expansions, and aliases. Nothing found: every exec in an allowed script was covered, and none was refused that the analysis had predicted. Three over-approximations noted, all safe (`exec ls; cat f` still predicts `cat`).
+
+## Round 122: rounds 113 and 118's rule matching and paths, and the cargo and `.vscode` decisions (ninth loop), 2026-11-29, see commit
+The reviewer (Opus) went back over what the eighth loop and the three decisions added: `operands` and `hidden` in src/policy.ts, paths under `-C`, `configuredAbove`, and the `.vscode` rule. The new match.test and escapes cases fail on f83dcd6.
+Confirmed and fixed:
+- `allow('docker ps')` allowed `docker -H ps run --privileged x`, and `allow('make test')` `make -o test install`: with no spec, an option's value was read as the first operand. → An allow rule on first operands doesn't match with an option or a word only known at run time before them.
+- `deny('docker compose down')` missed `docker compose -f a.yml down`, and `aws s3 rm` `aws s3 --profile p rm …`: the further-on match wanted the operands side by side. → In order, with other words between.
+- A rule on `writes` missed `curl "-o$p" URL`, `sort "$o" in`, `git archive "--output=$p" HEAD`, `sed -e s/a/b/ $a /etc/y` and `find . $a /etc/y`: a word only known at run time, bare or after a dash, may be the option with its value. → For a program with an option that writes or has `fs:write`, and for find, such a word may name any file.
+- `TAR -C sub -cf ../.bashrc .` placed the archive under `sub`: round 118 left tar out by its name alone. → By its spec.
+- A workspace root above the project spelled `workspace.members = […]`, `workspace = { … }` or `["workspace"]`, a manifest's `workspace = "…"` in an inline table, and a start reached through a symlink with the configuration above where it really is → allow. → Each spelling, and the directories above both.
+- `.vscode/mcp.json`, which names the MCP servers VS Code starts, wasn't in the rule. → Added.
+Rejected or left:
+- Placeholders and positionals aren't placed under `-C` (`invocation.cwd` stays the script's): no verdict under `recommended` depends on it.
+- `rustc` and `rustfmt` run directly don't look for configuration above: neither is allowed by `recommended`.
+- An unknown git command that matches by effects gets the reason of the rule it may match ("Deletes stashed work"): misleading, not wrong.
+Costs: `curl $o http://h` asks under a rule on writes (it was allowed where a rule allowed curl); `docker --context c ps` no longer matches `allow('docker ps')`. No everyday verdict moved.
+Needs a decision:
+- Whether an allow rule on first operands should want all of them: `allow('make test')` allows `make test install`. My recommendation: leave it, and say so in the README; a rule that means one target can deny the others.
+- Whether `args` globs are placed under `-C`: `deny({ args: ['~/.ssh/**'] })` misses `git -C ~/.ssh add config`. My recommendation: place them, in a round of its own, as it changes what `args` means for every program with `-C`.
+
+## Round 120: awk, sed, jq and find's own languages against the programs (ninth loop, differential), 2026-11-29, see commit
+The reviewer (Opus) ran the scripts those programs read through gawk 5, sed 4.9, jq and find on fake files. I re-ran the awk forms (`r120confirm.sh`). 3 new escapes cases fail on f83dcd6.
+Confirmed and fixed:
+- `touch ./-v && awk 1 -v .env` → allow, printing `.env` (also `mkdir -- -F; awk '{print}' -F ~/.ssh/id_rsa`, and `awk 1 -v /inet/tcp/0/h/9` with no `network`): awk's options end at its program, and the spec read `-v` and `-F` after it as options that took the file. → Options end at the first operand, and the operands after the program are reads.
+Costs: none. `awk -F: -v n=2 '{print $n}' notes.txt` is allowed as before. No everyday verdict moved.
+Needs a decision: none.
+
+## Round 121: husky, git hooks and package scripts as they really run (ninth loop, differential), 2026-11-29, no commit
+The reviewer (Opus) ran husky 9's hooks, git's own and bun's scripts in sandboxes against what the analysis follows. No fix of mine to make.
+Rejected or left:
+- A repository with a submodule asks on every git command (`core.worktree` in `.git/modules/<name>/config` is a key that runs code); a hook that does `exec ./scripts/check.sh` asks; husky at a monorepo's root asks from a package's directory. Each is a cost already known.
+Needs a decision:
+- `bun run test` ran `node_modules/.bin/tsc` from a directory above the project, under allow: bun (and npm) look in every parent's `node_modules/.bin`. This is rounds 93 and 100's open decision seen again. New here: husky 9.1 writes `export PATH="node_modules/.bin:$PATH"`, a relative entry, so a hook that changes directory, or one run at a monorepo's root when the agent starts in a package, runs `node_modules/.bin/<name>` outside the start. My recommendation: as for cargo, `exec:file` when a `node_modules/.bin` exists above the start, which asks in every monorepo package: the cost to weigh.

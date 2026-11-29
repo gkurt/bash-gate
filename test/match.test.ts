@@ -32,6 +32,11 @@ test.each<[string, string, Tri]>([
   ['systemctl stop', 'systemctl stop x', 2],
   ['make install', 'make install', 2],
   ['make install', 'make clean install', 1],
+  // An option before them may have taken a word as its value, and one between them too.
+  ['docker ps', 'docker -H ps run x', 1],
+  ['docker compose down', 'docker compose -f a.yml down', 1],
+  ['aws s3 rm', 'aws s3 --profile p rm s3://b/x', 1],
+  ['docker compose down', 'docker compose up', 0],
   // The command git submodule foreach runs in each.
   ['git push', 'git submodule foreach git push', 2],
   ['git push', "git submodule foreach --recursive 'git push --force'", 2],
@@ -157,7 +162,7 @@ test.each<[string, Decision]>([
   ['curl -o /etc/x http://h', 'deny'],
   ['curl $o /etc/x http://h', 'ask'],
   ['sort $o /etc/x y', 'ask'],
-  ['curl $o http://h', 'allow'],
+  ['curl $o http://h', 'ask'],
   ['cat $o /etc/x', 'allow'],
 ])('a word that may be an option may be one that writes the word after it: `%s` → %s', (source, expected) => {
   const policy: Policy = { default: 'allow', rules: [deny({ writes: ['/etc/**'] })] };
@@ -248,4 +253,29 @@ test.each<[string, Decision]>([
 ])('deleting a ref is a deletion, and a git command with no spec may be one: `%s` → %s', (source, expected) => {
   const policy: Policy = { default: 'allow', rules: [deny({ effects: ['fs:delete'] })] };
   expect(check(source, policy, home).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['docker ps', 'allow'],
+  ['docker ps -a', 'allow'],
+  ['docker -H ps run --privileged x', 'ask'],
+  ['docker --config ps run x', 'ask'],
+  ['make -o test install', 'ask'],
+  ['make test', 'allow'],
+])('an allow rule on operands does not take a word an option before them may have: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'ask', rules: [allow('docker ps'), allow('make test')] };
+  expect(check(source, policy, home).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['curl "-o$p" https://x', 'ask'],
+  ['sort "$o" in', 'ask'],
+  ['git archive "--output=$p" HEAD', 'ask'],
+  ['sed -e s/a/b/ $a /etc/y', 'ask'],
+  ['find . $a /etc/y', 'ask'],
+  ['cat "$f"', 'allow'],
+  ['TAR -C sub -cf ../.bashrc .', 'deny'],
+])('a word that may be an option with its value may write any file: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'allow', rules: [deny({ writes: ['/etc/**', '~/.bashrc'] })] };
+  expect(check(source, policy, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
 });

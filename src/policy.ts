@@ -220,9 +220,22 @@ export function matchRule(rule: Rule, invocation: Invocation, start: Start = {})
   const hidden = (globs: string[], tri: Tri): Tri => {
     if (tri !== 0 || all || !invocation.maybeOptions || invocation.program === null) return tri;
     const root = specFor(invocation.program);
-    const writes = [root, specAt(root, invocation.subcommands)].some((spec) => spec?.options?.some((option) => option.role === 'write'));
-    const words = invocation.argv.slice(1).filter((arg) => arg.kind === 'static');
-    return writes && matchPaths(globs, words, invocation, all, start) === 2 ? 1 : tri;
+    const writes = [root, specAt(root, invocation.subcommands)].some((spec) =>
+      spec?.options?.some((option) => option.role === 'write' || option.effects?.includes('fs:write')),
+    );
+    if (!writes && foldProgram(invocation.program) !== 'find') return tri;
+    // A word that may itself be the option with its value (`curl "-o$p"`, `sort "$o"`) may name any file.
+    const words = invocation.argv.slice(1);
+    if (words.some((arg) => arg.kind === 'dynamic' && (arg.prefix === '' || arg.prefix.startsWith('-')))) return 1;
+    return matchPaths(
+      globs,
+      words.filter((arg) => arg.kind === 'static'),
+      invocation,
+      all,
+      start,
+    ) === 2
+      ? 1
+      : tri;
   };
   if (rule.writes && result > 0) and(unsure(hidden(rule.writes, matchPaths(rule.writes, invocation.writes, invocation, all, start))));
   if (rule.outputs && result > 0) and(unsure(hidden(rule.outputs, matchPaths(rule.outputs, invocation.outputs, invocation, all, start))));
@@ -273,9 +286,20 @@ function operands(words: string[][], invocation: Invocation, all: boolean, match
       const word = positionals[at + i];
       return word?.kind === 'static' && (alternatives.includes('*') || alternatives.includes(word.value));
     });
-  if (fits(0)) return matched;
+  // An option before them may have taken a word as its value (`docker -H ps run x` runs `run`): then nothing's sure.
+  const first = positionals[0] === undefined ? -1 : invocation.argv.indexOf(positionals[0]);
+  const before = invocation.argv.slice(1, Math.max(first, 1)).some((arg) => arg.kind === 'dynamic' || arg.value.startsWith('-'));
+  if (fits(0) && !before) return matched;
   if (all) return 0;
-  return positionals.some((word, at) => word.kind === 'dynamic' || fits(at)) ? 1 : 0;
+  // In order, with other words between them: one may be an option's value (`docker compose -f a.yml down`).
+  let next = 0;
+  for (const word of positionals) {
+    if (word.kind === 'dynamic') return 1;
+    const alternatives = words[next]!;
+    if (alternatives.includes('*') || alternatives.includes(word.value)) next++;
+    if (next === words.length) return 1;
+  }
+  return 0;
 }
 
 /** Programs whose first word may stand for another command. */

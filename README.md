@@ -109,7 +109,9 @@ const policy: Policy = {
 
 - `command`: the program, then subcommands, alternatives after `|`, and `*` for any. Where the program's spec has no
   subcommands (or it has no spec: `docker run`, `make install`), they're its first operands; a deny or ask rule also
-  may match them further on (`docker --context c run`).
+  may match them further on, in order, with other words between (`docker --context c run`, `docker compose -f a.yml
+  down`), and an allow rule doesn't match with an option before them, which may have taken one as its value (`docker -H
+  ps run x`).
 - `options`: any of these options is given, spelled however the spec allows, with one dash or two. A deny or ask rule's
   option also matches the program's own where the command has one of that name (`git -c` beside `commit -c`), and an
   option the spec doesn't know there by any of its names (`npm ls -g`).
@@ -243,7 +245,7 @@ analysis.invocations.some((invocation) => matchRule(deny('gh pr merge'), invocat
 deleting top-level directories, and asks about deleting, network, privilege, code it can't see, writes outside the
 working directory (`..` and `../**`, `~` among them: a path counts as outside unless an absolute `cwd` shows it's inside, so a project under `~` is still the project; a `cwd` that isn't a POSIX absolute path, such as `C:/w/p`, places nothing), writes
 to the system's programs, libraries and configuration (`/usr`, `/bin`, `/lib`, `/etc`, `/boot`, `/opt`, `/var/spool`, `/run/systemd`, macOS's `/private/etc`, even from a script started at `/`), writes
-to any dotfile or dot directory in `~` (shell startup files, `~/.ssh`, `~/.config`, `~/.local`, editors' plugins, version managers' shims) and to `~/bin`, `~/go/bin`, `~/Library`, `~/AppData` and PowerShell's profiles in `~/Documents` (even from a script started in `~`, in any case, by a Windows short name, and through a symlink, where HOME really is or where it was when the script started), writes inside a `.git`, writes to the agent's project settings (`.claude/`, `.mcp.json`) and the editor's (`.vscode/tasks.json`, whose `folderOpen` task runs as the folder is opened, and `.vscode/settings.json`), and writes to a file named `HEAD` (with `objects` and `refs` beside it, git takes any directory as a
+to any dotfile or dot directory in `~` (shell startup files, `~/.ssh`, `~/.config`, `~/.local`, editors' plugins, version managers' shims) and to `~/bin`, `~/go/bin`, `~/Library`, `~/AppData` and PowerShell's profiles in `~/Documents` (even from a script started in `~`, in any case, by a Windows short name, and through a symlink, where HOME really is or where it was when the script started), writes inside a `.git`, writes to the agent's project settings (`.claude/`, `.mcp.json`) and the editor's (`.vscode/tasks.json`, whose `folderOpen` task runs as the folder is opened, `.vscode/settings.json` and `.vscode/mcp.json`), and writes to a file named `HEAD` (with `objects` and `refs` beside it, git takes any directory as a
 repository). It asks about git forms that discard uncommitted work or move a ref (`reset --hard`, `branch -f`,
 `checkout -B`, `switch -C`, `switch -m`, `checkout -f`, `checkout -- <path>`, `checkout <word>` when, with files, a file or
 directory has that name and no ref does, `rebase --onto`, `merge`, `rebase` or `cherry-pick` `--abort` and `--skip`, `stash export --to-ref`, `restore` of the work tree, `fetch --stdin`), and about those that open the editor, which may read commands from the script's input (`commit` without a message, `tag -a` without one, `rebase -i`, `--edit`, `--continue`) and denies those that rewrite or delete remote

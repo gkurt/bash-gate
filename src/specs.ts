@@ -6535,6 +6535,8 @@ const programs: Record<string, CommandSpec> = {
     },
   },
   'awk|gawk|mawk|nawk': {
+    // Options end at the program: a word after it is a file or an assignment, whatever it starts with (`awk 1 -v .env`).
+    posix: true,
     effects: ['fs:read'],
     options: opts(
       o('-f= --file=', { role: 'read', effects: ['exec:file'] }),
@@ -6560,6 +6562,9 @@ const programs: Record<string, CommandSpec> = {
           : /^\/+inet[46]?(\/|$)/.test(arg.prefix) ||
             (arg.prefix === '' && /^[\w-]*$/.test((knownEnd(arg.text) ?? '.').split('/').at(-1)!));
       if (parsed.positionals.some(socket)) parsed.effects.add('network');
+      // Its operands are the files it reads, past the program when that's the first of them.
+      const coded = ['--file', '--source', '--include', '--exec'].some((name) => parsed.options[name] !== undefined);
+      parsed.reads.push(...parsed.positionals.slice(coded ? 0 : 1));
       // gawk's `inplace` extension rewrites each input file, keeping a backup under a suffix when it's given one.
       if (
         (parsed.options['--include'] ?? []).some(

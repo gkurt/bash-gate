@@ -3624,7 +3624,7 @@ class Walker {
     // A program changes directory as the kernel does: `link/..` is up from where the symlink leads.
     const cwd = parsed.cwd?.kind === 'static' ? this.openedPath(call.cwd, parsed.cwd.value, call.home) : parsed.cwd ? undefined : call.cwd;
     // What it names, it names from there (`git -C ../x config --file f`): but tar, whose archive is opened from here.
-    if (parsed.cwd && program !== 'tar') {
+    if (parsed.cwd && specFor(program) !== specFor('tar')) {
       const placed = (arg: Arg): Arg => {
         if (arg.kind !== 'static' || /^[/~]/.test(arg.value)) return arg;
         const path = cwd === undefined ? undefined : resolvePath(cwd, arg.value, call.home);
@@ -4900,16 +4900,28 @@ class Walker {
     const there = (path: string) => files.readFile(path) !== null || this.changed(path, ctx, 'contents') === true;
     // A manifest that names its workspace root (`package.workspace = "../x"`) takes it from there.
     const own = files.readFile(`${cwd === '/' ? '' : cwd}/Cargo.toml`);
-    let found = typeof own === 'string' && /^\s*workspace\s*=\s*["']/m.test(own);
+    // However TOML spells the key: bare, quoted, or in an inline table (`package = { workspace = "../x" }`).
+    let found = typeof own === 'string' && /(^|[\s{,.])["']?workspace["']?\s*=\s*["']/m.test(own);
     // Every one is asked for, so a filesystem that answers later learns of them all at once.
-    for (let dir = this.start; dir !== '/';) {
-      dir = dir.slice(0, dir.lastIndexOf('/')) || '/';
+    // cargo looks up from where it really is: a start reached through a symlink has other directories above it.
+    const real = files.physical(this.start);
+    const starts = real === undefined || real === this.start ? [this.start] : [this.start, real];
+    const above = starts.flatMap((start) => {
+      const dirs: string[] = [];
+      for (let dir = start; dir !== '/';) {
+        dir = dir.slice(0, dir.lastIndexOf('/')) || '/';
+        dirs.push(dir);
+      }
+      return dirs;
+    });
+    for (const dir of new Set(above)) {
       const base = dir === '/' ? '' : dir;
       const names = ['rust-toolchain', 'rust-toolchain.toml', ...(dir === call.home ? [] : ['.cargo/config.toml', '.cargo/config'])];
       for (const name of names) if (there(`${base}/${name}`)) found = true;
       const manifest = `${base}/Cargo.toml`;
       const text = files.readFile(manifest);
-      if (there(manifest) && (typeof text !== 'string' || /^\s*\[\s*workspace\s*[\].]/m.test(text))) found = true;
+      // A workspace's table, however TOML spells it: `[workspace]`, `["workspace"]`, `workspace.members = …`, `workspace = {…}`.
+      if (there(manifest) && (typeof text !== 'string' || /^\s*\[?\s*["']?workspace["']?\s*[\].=]/m.test(text))) found = true;
     }
     return found;
   }
