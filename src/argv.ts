@@ -369,6 +369,13 @@ function readOption(args: Arg[], i: number, spec: CommandSpec | undefined, parse
     else if (!takes && (optionValue = boolean(i + 1, option)) !== true) i++;
     record(parsed, option, optionValue);
     if (optionValue === args[i] && mayBeSeveral(optionValue)) parsed.maybeOptions = true;
+    // A prefix of one option's name may be all of another's the spec doesn't have, which takes no value (column's
+    // `--table` beside `--table-columns`): the word after is the value, and may be an operand too. A wrapper's
+    // options are checked against the program itself, and its operands are the command.
+    if (optionValue === args[i] && attached === undefined && !spec?.command && !findOption(spec, name)) {
+      parsed.maybeOptions = true;
+      return i - 1;
+    }
     return i;
   }
   // nopt splits `-C=x` at the `=`, and reads a word of shorthands letter by letter, each valued one taking the next

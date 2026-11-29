@@ -4689,15 +4689,17 @@ function backups(parsed: Parsed): void {
   const given = parsed.options['--suffix']?.filter((value) => value !== true) ?? [];
   if (backup === undefined && given.length === 0) return;
   if (backup !== undefined && backup !== true && backup.kind === 'static' && /^(none|off)$/.test(backup.value)) return;
-  const suffix = staticValue(given.at(-1));
+  // A suffix with a `/` is refused for `~`.
+  const suffix = staticValue(given.at(-1))?.replace(/^.*\/.*$/, '~');
+  // Numbered backups (`--backup=numbered`, or `existing` beside one, as `VERSION_CONTROL` may say too) are `name.~N~`.
+  const simple = backup !== undefined && backup !== true && backup.kind === 'static' && /^(simple|never)$/.test(backup.value);
   const written = [...parsed.writes];
   for (const write of written) {
-    const path = staticValue(write);
+    const path = staticValue(write)?.replace(/\/+$/, '');
     parsed.writes.push(
-      suffix === undefined || path === undefined
-        ? dynamicArg('…', 'placeholder', false, '')
-        : { kind: 'static', value: path.replace(/\/+$/, '') + suffix },
+      suffix === undefined || path === undefined ? dynamicArg('…', 'placeholder', false, '') : { kind: 'static', value: path + suffix },
     );
+    if (!simple) parsed.writes.push(dynamicArg(`${path ?? '…'}.~…~`, 'placeholder', false, path === undefined ? '' : `${path}.~`));
   }
 }
 
@@ -6456,7 +6458,9 @@ const programs: Record<string, CommandSpec> = {
     finish(parsed) {
       // `+N` is the old spelling of -s N, and a word only known at run time may be one: any may be the output. After
       // `--`, one is a file, and which words came after isn't kept: any may be the output then too.
-      const old = (arg: Arg) => (arg.kind === 'static' ? /^\+\d+$/.test(arg.value) : /^\+?\d*$/.test(arg.prefix));
+      // A number past SIZE_MAX is no number to uniq: the word is a file.
+      const counts = (text: string) => /^\+\d+$/.test(text) && BigInt(text.slice(1)) <= 18446744073709551615n;
+      const old = (arg: Arg) => (arg.kind === 'static' ? counts(arg.value) : /^\+?\d*$/.test(arg.prefix));
       if (parsed.positionals.some((arg) => (arg.kind === 'dynamic' || parsed.separated) && old(arg))) {
         parsed.writes.push(...parsed.positionals);
         parsed.effects.add('fs:write');
@@ -6495,6 +6499,16 @@ const programs: Record<string, CommandSpec> = {
       '-r --revert',
     ),
     finish(parsed) {
+      // xxd reads a word as one option, by its start (`-ps` is `-postscript`, no `-p -s`): a letter's value that's no
+      // number is a file, and then any operand may be the output.
+      const odd = ['--seek', '--cols', '--len', '--groupsize']
+        .flatMap((name) => parsed.options[name] ?? [])
+        .filter((value) => value !== true && !(value.kind === 'static' && /^[+-]*(0x)?[\da-f]+$/i.test(value.value)));
+      if (odd.length > 0) {
+        parsed.reads.push(...odd.filter((value) => value !== true));
+        parsed.writes.push(...parsed.positionals);
+        parsed.effects.add('fs:write');
+      }
       const output = parsed.positionals[1];
       if (output) {
         parsed.reads = parsed.reads.filter((arg) => arg !== output);
@@ -6767,7 +6781,16 @@ const programs: Record<string, CommandSpec> = {
     },
   },
   // They copy what they read to their output whole (or only encoded): a secret they read, they print.
-  'cat|less|more|nl|od|strings|tac|base64': { ...reader('-n', '-c', '-l', '-w', '-b', '-s', '-v', '-A', '-E', '-T'), copies: true },
+  'cat|less|more|nl|od|tac|base64': { ...reader('-n', '-c', '-l', '-w', '-b', '-s', '-v', '-A', '-E', '-T'), copies: true },
+  // binutils reads `@file` as more arguments: the files it names are read, and which they are is only known at run time.
+  strings: {
+    ...reader('-n', '-c', '-l', '-w', '-b', '-s', '-v', '-A', '-E', '-T'),
+    copies: true,
+    finish(parsed) {
+      if (parsed.positionals.some((arg) => (arg.kind === 'static' ? arg.value : arg.prefix).startsWith('@')))
+        parsed.reads.push(dynamicArg('…', 'stdin', false, ''));
+    },
+  },
   'stat|cmp|rev': reader('-n', '-c', '-l', '-w', '-b', '-s', '-v', '-A', '-E', '-T'),
   wc: {
     ...reader('-c --bytes', '-m --chars', '-l --lines', '-w --words', '-L --max-line-length', o('--files0-from=', { role: 'read' })),
@@ -6949,7 +6972,32 @@ const programs: Record<string, CommandSpec> = {
     finish: listed('--files0-from'),
   },
   // util-linux's column takes no value with -d (`--table-noheadings`) or -L (`--keep-empty-lines`).
-  column: reader('-s= --separator=', '-o= --output-separator=', '-c= --output-width=', '-N= --table-columns='),
+  // util-linux 2.39's: `--table` is an option of its own, beside those it starts.
+  column: reader(
+    '-t --table',
+    '-n= --table-name=',
+    '-O= --table-order=',
+    '-C= --table-column=',
+    '-N= --table-columns=',
+    '-l= --table-columns-limit=',
+    '-E= --table-noextreme=',
+    '-d --table-noheadings',
+    '-m --table-maxout',
+    '-e --table-header-repeat',
+    '-H= --table-hide=',
+    '-R= --table-right=',
+    '-T= --table-truncate=',
+    '-W= --table-wrap=',
+    '-L --keep-empty-lines',
+    '-J --json',
+    '-r= --tree=',
+    '-i= --tree-id=',
+    '-p= --tree-parent=',
+    '-c= --output-width=',
+    '-o= --output-separator=',
+    '-s= --separator=',
+    '-x --fillrows',
+  ),
   du: reader(
     '-d= --max-depth=',
     '-t= --threshold=',
@@ -6962,7 +7010,8 @@ const programs: Record<string, CommandSpec> = {
   ),
   'cut|tr|fold|fmt|jq|realpath|readlink|basename|dirname': reader('-d= --delimiter=', '-f= --fields=', '-c --count', '-L= --level='),
   // Each line they read reaches their output whole (`diff` and `comm` with a marker before it), or every byte does.
-  'paste|join|expand|unexpand|comm': { ...reader('-d= --delimiter=', '-f= --fields=', '-c --count'), copies: true },
+  'paste|join|comm': { ...reader('-d= --delimiter=', '-f= --fields=', '-c --count'), copies: true },
+  'expand|unexpand': { ...reader('-t= --tabs=', '-i --initial', '-a --all', '--first-only'), copies: true },
   // GNU diff's -d is `--minimal` and -f `--forward-ed`; `--from-file` and `--to-file` name files it compares.
   diff: { ...reader(o('--from-file= --to-file=', { role: 'read' })), copies: true },
   'hexdump|hd|rev|look|pr|zcat|gzcat': {

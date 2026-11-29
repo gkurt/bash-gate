@@ -419,8 +419,10 @@ function psEnvironment(args: Arg[]): boolean {
       if (/^--(format|sort|pid|ppid|quick-pid|user|User|group|Group|tty|sid|cols|columns|lines|rows|width)$/.test(value)) i++;
     } else if (value.startsWith('-')) {
       if (value.includes('E') || (value.includes('e') && unixFails(value.slice(1)))) return true;
-      if (/[CGgOopqstUu]$/.test(value)) i++;
-    } else if (/^[a-zA-Z]+$/.test(value)) {
+      // The first letter that takes a value takes the rest of the word (`-oargs`), or the next word when it's last.
+      if (value.search(/[CGgOopqstUu]/) === value.length - 1) i++;
+    } else {
+      // A BSD word may end in a process list (`e1234`, `ep1234`).
       if (value.includes('e')) return true;
       if (/[OoptUk]$/.test(value)) i++;
     }

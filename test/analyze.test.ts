@@ -140,7 +140,24 @@ describe('options', () => {
 
   test('ln with one operand links under its name here; -S alone makes a backup', () => {
     expect(values(only('ln -f sub/package.json').writes)).toEqual(['.', './package.json']);
-    expect(values(only('cp -S .json e package').writes)).toEqual(['package', 'package/e', 'package.json', 'package/e.json']);
+    expect(values(only('cp -S .json e package').writes)).toEqual([
+      'package',
+      'package/e',
+      'package.json',
+      '<placeholder>',
+      'package/e.json',
+      '<placeholder>',
+    ]);
+    expect(values(only('cp --backup=simple -S .json e package').writes)).toEqual([
+      'package',
+      'package/e',
+      'package.json',
+      'package/e.json',
+    ]);
+    expect(values(only('mv -b -S /x a b').writes)).toContain('b~');
+    const xxd = only('xxd -ps .env out');
+    expect(values(xxd.reads)).toContain('.env');
+    expect(values(xxd.writes)).toEqual(['out']);
     expect(values(only('cp --backup=none -S .json e package').writes)).toEqual(['package', 'package/e']);
   });
 
