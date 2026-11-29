@@ -4889,17 +4889,18 @@ class Walker {
     const there = (path: string) => files.readFile(path) !== null || this.changed(path, ctx, 'contents') === true;
     // A manifest that names its workspace root (`package.workspace = "../x"`) takes it from there.
     const own = files.readFile(`${cwd === '/' ? '' : cwd}/Cargo.toml`);
-    if (typeof own === 'string' && /^\s*workspace\s*=\s*["']/m.test(own)) return true;
+    let found = typeof own === 'string' && /^\s*workspace\s*=\s*["']/m.test(own);
+    // Every one is asked for, so a filesystem that answers later learns of them all at once.
     for (let dir = this.start; dir !== '/';) {
       dir = dir.slice(0, dir.lastIndexOf('/')) || '/';
       const base = dir === '/' ? '' : dir;
       const names = ['rust-toolchain', 'rust-toolchain.toml', ...(dir === call.home ? [] : ['.cargo/config.toml', '.cargo/config'])];
-      if (names.some((name) => there(`${base}/${name}`))) return true;
+      for (const name of names) if (there(`${base}/${name}`)) found = true;
       const manifest = `${base}/Cargo.toml`;
       const text = files.readFile(manifest);
-      if (there(manifest) && (typeof text !== 'string' || /^\s*\[\s*workspace\s*[\].]/m.test(text))) return true;
+      if (there(manifest) && (typeof text !== 'string' || /^\s*\[\s*workspace\s*[\].]/m.test(text))) found = true;
     }
-    return false;
+    return found;
   }
 
   /**
