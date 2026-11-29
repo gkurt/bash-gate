@@ -2827,9 +2827,11 @@ class Walker {
       case 'alias': {
         effects.push('shell-state');
         // Options as getopt reads them: one Bash doesn't know defines nothing. After them, `-x=y` is a name too.
-        const { rest, dynamic, bad } = getopt(values, 'p');
+        const { options, rest, dynamic, bad } = getopt(values, 'p');
         if (dynamic) state.aliasesUnknown = true;
         if (dynamic || bad) break;
+        // `alias -p` with no alias defined prints nothing and stops, defining none of its names (Bash 5.2).
+        const printed = options.length > 0 && (state.aliasesUnknown || [...state.aliases.values()].every((alias) => alias.maybe));
         for (const arg of args.slice(rest)) {
           if (arg.kind === 'dynamic') {
             state.aliasesUnknown = true;
@@ -2843,7 +2845,8 @@ class Walker {
           // analysis, reading the parsed syntax, doesn't.
           if (reservedWords.has(name))
             this.finding(ctx, 'unknown-syntax', `An alias named after the reserved word \`${name}\` changes how code is read`, call.span);
-          state.aliases.set(name, { value: arg.value.slice(equals + 1), maybe: false });
+          if (printed && state.aliases.has(name)) state.aliasesUnknown = true;
+          state.aliases.set(name, { value: arg.value.slice(equals + 1), maybe: printed });
         }
         break;
       }
@@ -3087,6 +3090,8 @@ class Walker {
             // `local PATH` leaves PATH empty in the function: commands are looked up in the working directory.
             if (sensitive.test(variable))
               this.finding(ctx, 'sensitive-variable', `${name} ${variable} unsets it inside the function`, call.span);
+            if (computedNumber(variable))
+              this.finding(ctx, 'sensitive-variable', `${name} ${variable} makes a variable Bash computes an ordinary one`, call.span);
             // Maybe local already, it may keep the value it has, and what the return puts back is only known at run time.
             const already = frame.unknown.has(variable);
             if (!already) {
@@ -3130,8 +3135,18 @@ class Walker {
           const global = flags.includes('g') && Boolean(match[2]);
           if ((exports || global) && ctx.temporary?.has(variable))
             ctx.kept?.names.set(variable, ctx.kept.depth === ctx.depth && ctx.kept.calls === ctx.calls);
+          // Given to a variable that has a value, the attribute leaves that value as it is: arithmetic evaluates it.
+          const held = state.vars.get(variable);
+          const stale =
+            flags.includes('i') &&
+            !match[2] &&
+            !state.integers.has(variable) &&
+            held !== undefined &&
+            !(held.kind === 'static' && held.value === '') &&
+            !numericValue(held);
           if (flags.includes('i')) state.integers.add(variable);
-          if (flags.includes('i') || off.includes('i')) state.maybeIntegers.delete(variable);
+          if (stale) state.maybeIntegers.add(variable);
+          else if (flags.includes('i') || off.includes('i')) state.maybeIntegers.delete(variable);
           if (off.includes('i')) state.integers.delete(variable);
           // As Bash's declare: each of -u, -l and -c sets its letter and takes the other two away, each `+` takes its own
           // away, and what's set goes on before what's taken away comes off. `+u -u` and `-ul` leave none; `+l` alone
@@ -3167,8 +3182,8 @@ class Walker {
           // `(…)`, which is a list for an array, aren't followed.
           const assigned = text.slice(match[0].length);
           // A list given as a quoted word is still a list to an array: `declare -a 'B=($(ls))'` runs `ls`.
-          // Bash reads it as a list only when it ends with `)` too.
-          if (match[2] && arg.kind === 'static' && assigned.startsWith('(') && assigned.endsWith(')') && /[$`<>]/.test(assigned))
+          // Bash reads it as a list only when it ends with `)` too. An indexed array's `[x]=` is arithmetic.
+          if (match[2] && arg.kind === 'static' && assigned.startsWith('(') && assigned.endsWith(')') && /[$`<>[]/.test(assigned))
             this.expansions(assigned, state, ctx, call, `${name} ${variable}=(…)`, 'list');
           if (match[2] && arg.kind === 'dynamic' && text.slice(match[0].length).startsWith('('))
             this.finding(ctx, 'dynamic-script', `${name} assigns a list only known at run time, whose words Bash expands`, call.span);
@@ -3252,6 +3267,9 @@ class Walker {
           // it hid (unless localvar_unset).
           // A caller's local it unsets is gone: an assignment after it lands outside that call, which may then put
           // back nothing.
+          // Unset, a variable Bash computes (`SECONDS`, `RANDOM`) is an ordinary one: what's assigned to it is what it holds.
+          if (!functions && computedNumber(value))
+            this.finding(ctx, 'sensitive-variable', `unset ${value} makes a variable Bash computes an ordinary one`, call.span);
           const own = state.frames.at(-1);
           const hidden = ctx.calls.length > 0 && !own?.locals.has(value);
           if (hidden) for (const frame of state.frames) if (frame !== own && frame.locals.delete(value)) frame.unknown.add(value);
@@ -6116,10 +6134,10 @@ function redirections(list: readonly Redirection[], lookup: Lookup, outputsRead 
  * what was last assigned to one isn't what it holds. Those that are always a number are marked so.
  */
 const computed = new Map<string, Value>([
-  ...'RANDOM SRANDOM SECONDS EPOCHSECONDS BASH_MONOSECONDS LINENO BASHPID BASH_SUBSHELL HISTCMD PPID UID EUID GROUPS BASH_ARGC BASH_LINENO'
+  ...'RANDOM SRANDOM SECONDS EPOCHSECONDS LINENO BASHPID BASH_SUBSHELL HISTCMD PPID UID EUID GROUPS BASH_ARGC BASH_LINENO'
     .split(' ')
     .map((name): [string, Value] => [name, { kind: 'dynamic', numeric: true }]),
-  ...'_ BASH_ALIASES BASH_CMDS BASH_ARGV BASH_ARGV0 BASH_COMMAND BASH_EXECUTION_STRING BASH_REMATCH BASH_SOURCE BASH_TRAPSIG BASH_VERSINFO BASHOPTS SHELLOPTS COLUMNS LINES COPROC DIRSTACK EPOCHREALTIME FUNCNAME OLDPWD OPTARG OPTIND PIPESTATUS PWD'
+  ...'_ BASH_MONOSECONDS BASH_ALIASES BASH_CMDS BASH_ARGV BASH_ARGV0 BASH_COMMAND BASH_EXECUTION_STRING BASH_REMATCH BASH_SOURCE BASH_TRAPSIG BASH_VERSINFO BASHOPTS SHELLOPTS COLUMNS LINES COPROC DIRSTACK EPOCHREALTIME FUNCNAME OLDPWD OPTARG OPTIND PIPESTATUS PWD'
     .split(' ')
     .map((name): [string, Value] => [name, { kind: 'dynamic' }]),
 ]);
@@ -6134,6 +6152,12 @@ function systemShell(state: State): boolean {
   if (!state.exported.has('SHELL') && !state.maybeExported.has('SHELL')) return true;
   const value = lookupIn(state)('SHELL');
   return value?.kind === 'static' && /^\/(?:usr\/)?bin\/(?:sh|bash|dash)$/.test(value.value);
+}
+
+/** Whether Bash computes `name` as a number each time it's read, while it's the special variable it starts as. */
+function computedNumber(name: string): boolean {
+  const value = computed.get(name);
+  return value?.kind === 'dynamic' && value.numeric === true;
 }
 
 function lookupIn(state: State): Lookup {

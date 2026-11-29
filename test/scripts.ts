@@ -230,4 +230,6 @@ export const hiding = [
   `s=a; cat {$,}'s',d}e {x,$}"t" {$'u',v}`,
   'shopt -s expand_aliases\nalias ls=sort\ndeclare POSIXLY_CORRECT\nls a\nunset POSIXLY_CORRECT; alias cat=sort\ndeclare -a POSIXLY_CORRECT\ncat b\nx=ls; x=sort :; $x c\nhash -p /usr/bin/sort ls; ls() { :; }; hash ls; unset -f ls; ls d',
   "zs=cat z=l\nx=$z\\\ns; $x a; export b=$z\\\ns; $b c; shopt -s expand_aliases; alias l=$z\\\ns\nl d; ls $'\\c\u0801x'.e",
+  "y='a[$(ls int)]'; declare -i y; y=y; unset SECONDS; SECONDS='a[$(cat sec)]'; : $((SECONDS)); f() { local LINENO='a[$(sort line)]'; : $((LINENO)); }; f",
+  "x='b[$(ls sub)]'; declare -a 'a=([x]=1)'; g() { local -a 'l=(1 [x]=2)'; }; g\nshopt -s expand_aliases; alias -p ls=cat >/dev/null\nls plain\nalias q=w; alias -p sort=cat >/dev/null\nsort defined",
 ];
