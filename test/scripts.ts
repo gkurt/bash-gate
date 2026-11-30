@@ -235,4 +235,5 @@ export const hiding = [
   "x='b[$(ls sub)]'; declare -a 'a=([x]=1)'; g() { local -a 'l=(1 [x]=2)'; }; g\nshopt -s expand_aliases; alias -p ls=cat >/dev/null\nls plain\nalias q=w; alias -p sort=cat >/dev/null\nsort defined",
   'cat <<! ; [[ -n x ||\n!\n-n y ]]\nls test\n!',
   'cat <<: ; a=(\n:\n)\n\nsort list\n:',
+  "x='b[$(ls skipped)]'; (( 1 || (x = 0) )); : $((x)); p='c[$(cat fd)]'; sort {a[p]}</dev/null; h='d[$(ls one)]'; (( h[1] = 0 )); : $((h))",
 ];
