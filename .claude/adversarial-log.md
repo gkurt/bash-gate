@@ -1922,3 +1922,6 @@ Needs a decision, new this loop:
 - Round 130: `git rev-parse --git-dir` and `git checkout -` ask, by a misread of their words. Recommended: fix both.
 - Round 127: say in THREAT_MODEL that an approved finding which excuses unseen code leaves `enforce` checking nothing else in that script. Recommended: document.
 Still open from before: round 87 (tracked secrets printed by `git diff`, `show`, `log -p`, `grep`); rounds 93, 100 and 121 (`node_modules/.bin` above the project, husky's relative PATH); round 99 (`tsc -p .`); round 114 (tracer strictness after an approved ask); round 118 (package managers' removals as `fs:delete`); round 122 (`allow('make test')` allows `make test install`; `args` globs under `-C`).
+
+## Decided: rounds 126 and 130's secret variable names, 2026-11-30, see commit
+The user chose to add them. A database's or a queue's `_URL` or `_URI` (`MONGODB_URI`, `REDIS_URL`, `POSTGRES_URL`, `DB_URL`), a last word `WEBHOOK`, `COOKIE` or `COOKIES`, a key by its encoding (`KEY_JSON`, `KEY_PEM`, `KEY_HEX`, `KEY_DER`), and a last word ending in `KEY` with no `_` (`SSHKEY`, `PRIVATEKEY`, and so `MONKEY`; not `PUBKEY` or `PUBLICKEY`). Costs: `echo "$REDIS_URL"` and the like ask. `SITE_URL`, `API_URL`, `COOKIE_DOMAIN` and `WEBHOOK_PORT` don't. No everyday verdict moved.

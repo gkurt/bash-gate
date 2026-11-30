@@ -158,7 +158,7 @@ const policy: Policy = {
   `find -exec cat {}`, but not `cat "$name.ts"` or a loop's file from a static glob that matches none,
   `for f in src/*.ts`), a variable that may hold one expanded anywhere
   (an upper-case name with a word ending in `TOKEN`, `SECRET`, `PASSWORD`, `PASSPHRASE`, `CREDENTIALS` or `APIKEY`, a
-  word `PWD`, `PAT`, `SSHPASS`, `PASS`, `DSN` or `JWT`, or ending in `KEY`, `KEY_BASE64`, `KEY_B64`, `DATABASE_URL`, `CONNECTION_STRING` or `WEBHOOK_URL`: `$GITHUB_TOKEN`, `$PGPASSWORD`, `$OPENAI_API_KEY`, but not one
+  word `PWD`, `PAT`, `SSHPASS`, `PASS`, `DSN` or `JWT`, a last word ending in `KEY` (but `PUBKEY`) or that is `WEBHOOK` or `COOKIE`, or a name ending in `KEY_BASE64` (or `_B64`, `_JSON`, `_PEM`, `_HEX`, `_DER`), `CONNECTION_STRING`, `WEBHOOK_URL`, or a database's or queue's `_URL` or `_URI` (`DATABASE_URL`, `MONGODB_URI`, `REDIS_URL`): `$GITHUB_TOKEN`, `$PGPASSWORD`, `$OPENAI_API_KEY`, but not one
   ending in `DIR`, `FILE` or `PATH`, or with a word `PUBLIC`, `MAX`, `MIN`, `NUM`, `COUNT`, `LIMIT` or `BUDGET`; a
   nameref; `${!x}` naming one), in a command, an assignment, a loop's words, a prompt string (`PS4`, `${x@P}`) or
   arithmetic (`$(( ))`, a subscript, an offset, `[[ X -eq 0 ]]`, an integer variable's value, and a variable whose

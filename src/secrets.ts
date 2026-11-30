@@ -266,11 +266,16 @@ function globPart(glob: string, dots: boolean): RegExp {
  * A variable named like a secret: one of its `_`-separated words ends in TOKEN, SECRET, PASSWORD, PASSWD, PASSPHRASE,
  * CREDENTIALS or APIKEY (`PGPASSWORD`), is PWD, PAT or SSHPASS (`MYSQL_PWD`, `GITHUB_PAT`), or it ends in KEY
  * (`OPENAI_API_KEY`). One that holds a credential inside another value too: a word PASS, DSN or JWT (`DB_PASS`,
- * `SENTRY_DSN`), a key encoded (`…_KEY_BASE64`, `…_KEY_B64`), and a URL with one in it (`DATABASE_URL`,
- * `…_CONNECTION_STRING`, `…_WEBHOOK_URL`). Not one named for where a secret is (`PASSWORD_STORE_DIR`) or meant to be public
+ * `SENTRY_DSN`), a key encoded (`…_KEY_BASE64`, `…_KEY_PEM`), a cookie, and a URL with one in it (a database's or
+ * a queue's `…_URL` or `…_URI`, `…_CONNECTION_STRING`, `…_WEBHOOK`). A last word that ends in KEY with no `_` is one too
+ * (`SSHKEY`, and so `MONKEY`), but a public key's (`PUBKEY`). Not one named for where a secret is (`PASSWORD_STORE_DIR`) or meant to be public
  * (`NEXT_PUBLIC_…`), nor a count of tokens (`MAX_TOKENS`, `TOKEN_LIMIT`), nor the working directory. Upper case only:
  * the environment's names are, and a script's own `token` or `key` is rarely one.
  */
+/** A database's or a queue's address, which carries its password: `DATABASE_URL`, `MONGODB_URI`, `REDIS_URL`. */
+const databaseUrl =
+  /(^|_)(DATABASE|DB|MONGO(DB)?|REDIS|POSTGRES(QL)?|PG|MYSQL|MARIADB|MSSQL|SQLSERVER|AMQP|RABBITMQ|KAFKA|ELASTIC(SEARCH)?|CLICKHOUSE|COCKROACH(DB)?|NEON|SUPABASE|TURSO|JDBC)(_[A-Z0-9]+)?_(URL|URI)$/;
+
 export function secretVariable(name: string): boolean {
   if (!/^[A-Z_][A-Z0-9_]*$/.test(name) || name === 'PWD' || name === 'OLDPWD') return false;
   const words = name.split('_');
@@ -280,8 +285,10 @@ export function secretVariable(name: string): boolean {
       (word) =>
         /(TOKENS?|SECRETS?|PASSWORDS?|PASSWD|PASSPHRASE|CREDENTIALS?|APIKEY)$/.test(word) || /^(PWD|PAT|SSHPASS|PASS|DSN|JWT)$/.test(word),
     ) ||
-    words.at(-1) === 'KEY' ||
-    /(^|_)(KEY_(BASE64|B64)|DATABASE_URL|CONNECTION_STRING|WEBHOOK_URL)$/.test(name)
+    (words.at(-1)!.endsWith('KEY') && !/PUB(LIC)?KEY$/.test(words.at(-1)!)) ||
+    /^(WEBHOOK|COOKIES?)$/.test(words.at(-1)!) ||
+    /(^|_)(KEY_(BASE64|B64|JSON|PEM|HEX|DER)|CONNECTION_STRING|WEBHOOK_URL)$/.test(name) ||
+    databaseUrl.test(name)
   );
 }
 
