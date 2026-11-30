@@ -868,8 +868,17 @@ const gitStateFiles = [
   'info/grafts',
   'shallow',
   'objects/info/alternates',
+  'info/attributes',
+  'info/exclude',
   'rebase-merge/head-name',
+  'rebase-merge/git-rebase-todo',
+  'rebase-merge/done',
+  'rebase-merge/onto',
+  'rebase-merge/orig-head',
+  'rebase-merge/message',
   'rebase-apply/head-name',
+  'sequencer/todo',
+  'SQUASH_MSG',
   'BISECT_START',
   'MERGE_MSG',
 ];
@@ -3019,9 +3028,15 @@ class Walker {
           if (/^[/~]/.test(arg.value)) {
             enter(state, resolvePath(from, arg.value, home) ?? arg.value);
           } else {
-            // Not from one that's such a guess itself, so that a loop of them settles.
-            const bases = [...state.entered].filter((dir) => !dir.startsWith(guess));
-            for (const dir of bases) enter(state, guess + (resolvePath(dir, arg.value, home) ?? `${dir}/${arg.value}`));
+            // From a guess too, three deep (`cd ~; cd .config; cd gcloud`), and no further, so that a loop of them settles.
+            const reached = [...state.entered];
+            for (const entry of reached) {
+              if (entry === anywhere) continue;
+              const marks = /^(\?\/)*/.exec(entry)![0];
+              if (marks.length >= guess.length * 3) continue;
+              const dir = entry.slice(marks.length);
+              enter(state, marks + guess + (resolvePath(dir, arg.value, home) ?? `${dir}/${arg.value}`));
+            }
             enter(state, guess + arg.value);
           }
           const held = /^[A-Za-z_]\w*$/.test(arg.value) ? state.vars.get(arg.value) : undefined;
@@ -3049,8 +3064,13 @@ class Walker {
           });
           const missing = there.indexOf(null);
           const unknown = there.indexOf(undefined);
-          if (missing !== -1 && (unknown === -1 || missing < unknown)) state.cwd = this.openedPath(from, given, homeOf(state));
-          else if (unknown !== -1 && (this.files || before.length > 0)) state.cwd = undefined;
+          if (missing !== -1 && (unknown === -1 || missing < unknown)) {
+            state.cwd = this.openedPath(from, given, homeOf(state));
+          } else if (unknown !== -1 && (this.files || before.length > 0)) {
+            // Which way it went isn't known, nor where the kernel's way leads: the shell may be anywhere.
+            state.cwd = undefined;
+            state.entered.add(anywhere);
+          }
         }
         break;
       }
@@ -4418,7 +4438,14 @@ class Walker {
       // A key that names a file git reads, and prints a line of when it isn't what git wants (`blame.ignoreRevsFile`,
       // `fetch.fsck.skipList`) or takes whole as a commit's message (`commit.template`).
       for (const entry of entries) {
-        if (gitFileKeys.test(entry.key.toLowerCase()) && secretFile(entry.value, false))
+        if (!gitFileKeys.test(entry.key.toLowerCase())) continue;
+        // As written, from the work tree, and where a link in it leads.
+        const named = resolvePath(root, entry.value, call.home);
+        const led = named?.startsWith('/') ? this.files!.physical(named) : undefined;
+        if (
+          [entry.value, named, led].some((path) => path !== undefined && secretFile(path, false)) ||
+          (named?.startsWith('/') && led === undefined)
+        )
           this.finding(ctx, 'exec-config', `git config \`${entry.key}\` names a file that holds secrets, which git reads`, call.span);
       }
       // And its own files, which it prints from the same way: one that is a link out of the repository is another file.
@@ -5637,6 +5664,16 @@ class Walker {
           const real = dir === undefined ? undefined : realpaths?.[resolvePath(call.cwd, dir, call.home) ?? ''];
           if (typeof real === 'string' && arg.pattern !== undefined && secretGlob(real + arg.pattern.slice(dir!.length), call.dots))
             return true;
+          // A pattern from a directory a `cd` may have reached: `cd ~/.ssh; cat my*`.
+          const pattern = arg.pattern;
+          if (call.cwd === undefined && pattern !== undefined && !/^[/~]/.test(pattern)) {
+            for (const entry of call.entered ?? []) {
+              if (entry === anywhere) return true;
+              const dir = entry.startsWith(guess) ? entry.replace(/^(\?\/)+/, '') : entry;
+              const named = /[*?[]/.test(dir) ? secretDirectories(dir, call.dots) : [dir];
+              if (named.some((under) => secretGlob(`${under}/${pattern.replace(/^(\.\/)+/, '')}`, call.dots))) return true;
+            }
+          }
           return globSecret(arg, call.dots, call.cwd, call.home, call.cwd === undefined);
         }
         // A name only known at run time, from a substitution, input, a variable or an argument, may be a secret's,
@@ -5659,7 +5696,7 @@ class Walker {
       if (call.cwd === undefined && relative !== undefined) {
         for (const entry of call.entered ?? []) {
           if (entry === anywhere) return true;
-          const dir = entry.startsWith(guess) ? entry.slice(guess.length) : entry;
+          const dir = entry.replace(/^(\?\/)+/, '');
           const there = resolvePath(dir, relative, call.home) ?? `${dir}/${relative}`;
           if (secretFile(there, short) || (relative === '.' && secretDirectory(there))) return true;
           // A directory named by a pattern (`cd ~/.ss?`) is any it matches.

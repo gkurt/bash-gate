@@ -1977,3 +1977,17 @@ Needs a decision:
 - `mkdir nohup.out && nohup echo x` writes `~/nohup.out` (nohup falls back to HOME when it can't open `./nohup.out`, on a terminal), with only `./nohup.out` reported. Naming the fallback makes every `nohup` command ask, and escapes.test.ts pins `nohup echo hi` as allowed. My recommendation: leave it; the name is fixed and the content is the command's own output.
 - `ps aux`, `ps -ef`, `pgrep -a`, `pgrep -fl` print other processes' command lines, which carry tokens (round 128's `/proc/<pid>/cmdline`, seen again). My recommendation: `secrets:read` for the forms that print arguments, with `/proc/*/cmdline`; `ps aux` asking is the cost, and agents run it.
 - The stricter verdicts above: `nice -5`, `date --resolution`, `sha256sum -c`. My recommendation: fix `nice -N` and `date --resolution`, which are misreads.
+
+## Round 135: the code this loop added (eleventh loop, differential), 2026-12-01, see commit
+The reviewer (Opus) attacked rounds 131 to 134's changes. I re-ran three (`r135confirm.sh`). 8 new escapes cases.
+Confirmed and fixed:
+- `cd ~/.ssh; cat my*` (also `[m]ykey`, `./my*`, `head -c 100 my*`, after `cd ~; cd .ssh` and `cd ~/.ss?`, and `cd ~/.config/gcloud; cat app*`) → allow, printing the key: the directories a `cd` may have reached were checked for a static name only. → A pattern is matched under each.
+- `cd ~; cd .config; cd gcloud; cat credentials.db` → allow: a relative `cd` was followed from the directories entered, and not from one that was itself a guess. → Three deep, which is where a loop of them stops growing.
+- With `l -> ../.ssh/x` and a dangling link `f`, `cd l/../f/.. && cat mykey` → allow, from `~/.ssh`: the kernel's way wasn't known and nothing was kept of it. → The shell may be anywhere, and a relative read asks.
+- `blame.ignoreRevsFile = revs.txt` with `revs.txt` a link in the project to a key, and `core.attributesFile` the same → allow: the value was matched as written. → As written, from the work tree, and where it really is; a place that can't be told asks.
+- `.git/info/attributes` as a link to `.netrc` → `git check-attr -a machine` allowed, printing each word of the line as an attribute's name; a stopped rebase's `git-rebase-todo` and `done` as links → `git status` printed their lines. → Both, with `info/exclude`, `onto`, `orig-head`, `message`, `sequencer/todo` and `SQUASH_MSG`, are among the files that mustn't be links.
+Agreeing: the directories carried into subshells, substitutions, functions, loops, `eval`, traps and wrappers; every other way of reaching a directory; continuations in keywords; `bind`, `complete`, `history` and `fc`, which ask.
+Rejected or left: `for d in a ~/.ssh; do cd "$d"; done; cat mykey` and `cd "$(echo ~/.ssh)" && cat mykey` are allowed: the `cd` is by a word only known at run time, as in round 132. More than three relative steps from an unknown directory aren't followed. A link loop in the project (`ln -s f f`) makes `check` throw ELOOP from the filesystem's answer: not an allow; noted with round 138.
+Costs: none found. No everyday verdict moved.
+Needs a decision:
+- Whether a `cd` by a word only known at run time leaves the shell anywhere, so that a relative read after it asks: `for d in a ~/.ssh; do cd "$d"; done; cat mykey` reads a key with every value in the script. It would make `cd "$dir"; cat README.md` ask. My recommendation: keep allowing a variable nothing is known of, and take a loop's or an assignment's static words as the directories it may hold.
