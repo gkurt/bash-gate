@@ -2924,6 +2924,46 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
   ],
   ['a plain repository', 'git status && git commit -m x', 'allow', disk(repository('/w/p/.git'))],
   [
+    "a rebase by the apply backend, which runs git am's hooks",
+    'git rebase --apply main',
+    'deny',
+    disk(hooked('[core]\n\tbare = false\n', { '/w/p/.git/hooks/applypatch-msg': evilHook })),
+  ],
+  [
+    'a config key that names a credentials file git prints a line of',
+    'git blame a.txt',
+    'ask',
+    disk(repository('/w/p/.git', '[blame]\n\tignoreRevsFile = ~/.git-credentials\n')),
+  ],
+  [
+    'the same, the list of objects a fetch skips',
+    'git fetch',
+    'ask',
+    disk(repository('/w/p/.git', '[fetch]\n\tfsckObjects = true\n[fetch "fsck"]\n\tskipList = ~/.git-credentials\n')),
+  ],
+  [
+    "the same, a commit's template",
+    'git commit -a --no-edit',
+    'ask',
+    disk(repository('/w/p/.git', '[commit]\n\ttemplate = ~/.git-credentials\n\tcleanup = verbatim\n')),
+  ],
+  ['a template in the project', 'git commit -m x', 'allow', disk(repository('/w/p/.git', '[commit]\n\ttemplate = .gitmessage\n'))],
+  [
+    "a file of git's own that is a link out of the repository, which git prints from",
+    'git status',
+    'ask',
+    disk({ ...repository('/w/p/.git'), '/home/me/.git-credentials': 'x' }, { '/w/p/.git/shallow': '/home/me/.git-credentials' }),
+  ],
+  [
+    'the same, the alternates',
+    'git log -1',
+    'ask',
+    disk(
+      { ...repository('/w/p/.git'), '/home/me/.git-credentials': 'x' },
+      { '/w/p/.git/objects/info/alternates': '/home/me/.git-credentials' },
+    ),
+  ],
+  [
     'a logical cd whose .. path is not there, which Bash tries as the kernel reads it',
     'cd l/../.ssh && echo k >> authorized_keys',
     'ask',

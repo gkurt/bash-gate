@@ -860,7 +860,20 @@ const gitAddsOnly = /^(add|stage|commit|rm)$/;
 
 const commitHooks = 'pre-commit prepare-commit-msg commit-msg post-commit post-rewrite';
 const mergeHooks = `pre-merge-commit post-merge pre-auto-gc ${commitHooks}`;
-const rebaseHooks = `pre-rebase post-checkout ${mergeHooks}`;
+// With the apply backend (`--apply`, `--whitespace`, `rebase.backend`), each commit goes through `git am`'s hooks.
+/** Config keys that name a file git reads by itself. */
+const gitFileKeys = /^(blame\.ignorerevsfile|(fetch\.|receive\.)?fsck\.skiplist|commit\.template|mailmap\.file|core\.attributesfile)$/;
+/** Files in a git directory that git reads on everyday commands and prints from in an error or a status line. */
+const gitStateFiles = [
+  'info/grafts',
+  'shallow',
+  'objects/info/alternates',
+  'rebase-merge/head-name',
+  'rebase-apply/head-name',
+  'BISECT_START',
+  'MERGE_MSG',
+];
+const rebaseHooks = `pre-rebase post-checkout applypatch-msg pre-applypatch post-applypatch ${mergeHooks}`;
 /** What any command runs that writes the index (`git status` does, refreshing it) or a ref. */
 const writeHooks = 'post-index-change reference-transaction';
 const otherHooks = `${rebaseHooks} applypatch-msg pre-applypatch post-applypatch pre-push pre-receive update proc-receive post-receive post-update push-to-checkout sendemail-validate fsmonitor-watchman p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit`;
@@ -4402,6 +4415,22 @@ class Walker {
       // What `extensions.worktreeConfig` makes git read as well.
       load(`${gitDir}/config.worktree`, 0, true);
       if (entries.some((entry) => gitCredential(entry.key, entry.value))) this.gitCredentials = true;
+      // A key that names a file git reads, and prints a line of when it isn't what git wants (`blame.ignoreRevsFile`,
+      // `fetch.fsck.skipList`) or takes whole as a commit's message (`commit.template`).
+      for (const entry of entries) {
+        if (gitFileKeys.test(entry.key.toLowerCase()) && secretFile(entry.value, false))
+          this.finding(ctx, 'exec-config', `git config \`${entry.key}\` names a file that holds secrets, which git reads`, call.span);
+      }
+      // And its own files, which it prints from the same way: one that is a link out of the repository is another file.
+      for (const dir of new Set([gitDir, common])) {
+        const real = this.files!.realpath(dir);
+        for (const name of gitStateFiles) {
+          const led = this.files!.realpath(`${dir === '/' ? '' : dir}/${name}`);
+          // A filesystem that can't say where links lead shows none, here as elsewhere.
+          if (typeof led !== 'string' || typeof real !== 'string' || led === `${real === '/' ? '' : real}/${name}`) continue;
+          this.finding(ctx, 'unknown-file', `\`${dir}/${name}\` is a link to another file, which git reads and prints from`, call.span);
+        }
+      }
       // A remote may still be named by the old files git reads beside its config.
       if (gitPrintsConfig(parsed) && this.files!.lists) {
         for (const dir of ['remotes', 'branches']) {
