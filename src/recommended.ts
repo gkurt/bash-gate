@@ -108,6 +108,10 @@ export const recommended: Policy = {
         '~/.*/**',
         '~/bin',
         '~/bin/**',
+        // groff's macro files, which man reads from the home directory and which may include any file.
+        '~/*.tmac',
+        '~/man.local',
+        '~/mdoc.local',
         // And above them, which a move may make whole (`mv d ~/go` makes `~/go/bin`).
         '~/go',
         '~/go/bin',

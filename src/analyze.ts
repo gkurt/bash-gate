@@ -3999,6 +3999,27 @@ class Walker {
     // Git writes no `.git` in a work tree but where it makes a repository.
     const repository = program !== 'git' || /^(clone|init|worktree|submodule)?$/.test(parsed.subcommands[0] ?? '');
     this.gitWrites(parsed.writes, ctx, call);
+    // `git help log` and `git log --help` show the page with man, whose groff reads macro files from the home
+    // directory, and one of those may include any file (`.so ~/.ssh/id_rsa`), which is then printed.
+    const manual =
+      program === 'git' && (parsed.subcommands[0] === 'help' || argv.some((arg) => arg.kind === 'static' && arg.value === '--help'));
+    if (manual && this.files && call.home !== undefined) {
+      for (const name of [
+        'an.tmac',
+        'andoc.tmac',
+        'an-ext.tmac',
+        'doc.tmac',
+        'mdoc.tmac',
+        'tty-char.tmac',
+        'devtag.tmac',
+        'man.local',
+        'mdoc.local',
+      ]) {
+        const macros = `${call.home === '/' ? '' : call.home}/${name}`;
+        if (this.exists(macros, ctx, call) !== true) continue;
+        this.finding(ctx, 'exec-config', `\`${macros}\` is read by the manual's formatter, and may include any file`, call.span);
+      }
+    }
     if (unknown !== 'project') this.wrote(named, call, edits ? 'contents' : writeKind(program), repository);
     if (unknown !== false) this.wroteAnything(unknown === 'project');
   }

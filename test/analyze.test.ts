@@ -1628,3 +1628,24 @@ describe('a git directory by another name', () => {
     expect(check('echo x > out.txt', recommended, { cwd: '/repo', fs }).decision).toBe('ask');
   });
 });
+
+describe("the manual's macro files in the home directory", () => {
+  const fs = (files: Record<string, string>) => ({
+    readFile: (path: string) => files[path] ?? null,
+    realpath: (path: string) => (path in files || path === '/home/me' ? path : null),
+  });
+  const decision = (source: string, files: Record<string, string>) =>
+    check(source, recommended, { cwd: '/home/me', env: { HOME: '/home/me' }, fs: fs(files) }).decision;
+
+  test('git help asks when one is there, or the script wrote one', () => {
+    const planted = { '/home/me/an.tmac': '.so /home/me/.ssh/id_rsa\n' };
+    for (const source of ['git help log', 'git log --help', 'git help -m log']) {
+      expect([source, decision(source, planted)]).toEqual([source, 'ask']);
+      expect([source, decision(source, {})]).toEqual([source, 'allow']);
+    }
+    expect(decision('git log -1', planted)).toBe('allow');
+    expect(decision('printf \'.so %s/.ssh/id_rsa\\n\' "$HOME" > man.local; git help log', {})).toBe('ask');
+    expect(decision('echo x > an.tmac', {})).toBe('ask');
+    expect(decision('echo x > notes.txt', {})).toBe('allow');
+  });
+});
