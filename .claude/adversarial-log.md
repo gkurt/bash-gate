@@ -1883,3 +1883,23 @@ Rejected or left: a bare `~+`, `~-` or `~user` word covers any absolute path, an
 Costs: none.
 Needs a decision:
 - Seen again (round 114): once a finding that excuses unseen code is approved (`dynamic-arithmetic`, say), `enforce` checks nothing else in that script. My recommendation: say so in THREAT_MODEL's layer-3 section, and leave the behaviour.
+
+## Round 130: what README.md, THREAT_MODEL.md and the site promise against the code (tenth loop), 2026-11-30, see commit
+The reviewer (Opus) took each sentence that states a behaviour, built the documented command and the spellings beside it, and probed them: some 17 case files and four policy scripts, with real runs on fake data. 10 new escapes cases, 4 analyze.test rows and 11 match.test rows.
+Confirmed and fixed:
+- "any file in `~/.kube`" and SSH private keys: `cat ~/.kube/configs/prod.yaml`, `~/.kube/*/*` and `cat ~/.ssh/keys/github` → allow; one level only was matched. → Any depth, but `kuberc`, public keys, `config`, `known_hosts` and `authorized_keys`.
+- `cat .env.`, `cat '.env::$DATA'` and `cat '.env '` → allow, though the path rules already read those as Windows's names for the file. → Stripped before a name is matched.
+- "`.env` and its variants": `.env-production`, `.env_local`, `prod.env` → allow. → Variants too, with `example.env` and `.env-example` as templates. And credentials files the README's wording covers and the list lacked: containers' and helm's registry auth, `~/.gemini/oauth_creds.json`, `~/.bundle/config`, pip's `pip.conf`, NuGet's config, `~/.mylogin.cnf`.
+- "spelled however the spec allows": `deny('curl', { options: ['-k'] })` didn't match `--insecure`, nor the other way (also `-x`, `-H`, `-u`, `-L`, `-d`, `-X`). → Each pair is one option.
+- "`writes`: every file it writes": `kubectl cp p:/x /etc/x` had `writes=[]`. → The local side is read or written.
+- `secrets:print` and "whole": `${GITHUB_TOKEN:0}`, `${X:0:${#X}}`, `${X/#/}`, `${X//a/a}` counted as a part, and printed the secret whole. → A part is a length, a slice past the start or of a length given, or the mask `${x//?/…}`.
+Documentation corrected: README's "even from a script started in `~`" holds when HOME is given (without it `echo x > .bashrc` from `/home/u` is allowed; THREAT_MODEL has an unknown HOME out of scope); S4 listed `BASH_ALIASES`, `BASH_CMDS` and namerefs with the rewrites decided the same, where they turn `deny` into `ask`; escapes.test.ts has about 1,900 commands, not 200.
+Agreeing: every README example prints what it shows, the tutorial's lessons, the deny forms, the writes `recommended` asks about, git's documented cases, the environment printers, kubectl, helm, terraform, gh, npm, pnpm, bun and cargo as described.
+Rejected or left:
+- `secrets:print` still misses a secret that reaches the output by another road: two slices side by side, `dd of=/dev/stdout`, `sort -o /dev/stderr`, awk's `ENVIRON["X"]`, `jq -r` (whose `-r`, `-n`, `--arg` the spec lacks), `yq`, `git log -p -- .env`, `git blame .env`, `date -f .env`, `cmp -l`, `fold`, `fmt`, `column`. `recommended` asks about each by `secrets:read`.
+- `ssh.` and `SSH.exe.` under `deny('ssh')`: whether Windows runs `ssh.exe` for a name with a dot after it wasn't checked (no runs on the host).
+Costs: `cat app.env` and `cat .env-local` ask. No everyday verdict moved.
+Needs a decision:
+- A variable whose last word ends in `KEY` with no `_` before it (`SSHKEY`, `PRIVATEKEY`, `DEPLOYKEY`) is allowed, where the README says "ending in `KEY`". Matching the README makes `$MONKEY` a secret. My recommendation: with round 126's names, as one change.
+- `secrets:print` for the programs above: whether any reader not known to transform its input prints it. My recommendation: yes for `dd`, `sort -o` to an output device, `jq`, `yq`, awk's `ENVIRON` and git's printers; it only matters to policies that allow `secrets:read` and deny `secrets:print`.
+- Verdicts that are stricter than git is: `git rev-parse --git-dir` (read as git's own `--git-dir`), `git checkout -` (read as `--force -- -`), `git stash create`, and `jq --arg x .env -n '$x'` ask. My recommendation: fix the first two, which agents run; each turns an ask into an allow, so it's yours to say.

@@ -3374,7 +3374,18 @@ const kubectl: CommandSpec = {
         },
       },
       cordon: { effects: ['network'], options: [...kubeSelect, ...opts('--dry-run=?')] },
-      cp: { effects: ['exec:remote', 'network', 'fs:read', 'fs:write'], options: opts('-c= --container=', '--no-preserve', '--retries=') },
+      cp: {
+        effects: ['exec:remote', 'network', 'fs:read', 'fs:write'],
+        options: opts('-c= --container=', '--no-preserve', '--retries='),
+        // `pod:path` is in the container: the other one is here, read when it's first and written when it's last.
+        finish(parsed) {
+          const [from, to] = parsed.positionals;
+          const local = (arg: Arg | undefined): arg is Arg =>
+            arg !== undefined && !(arg.kind === 'static' && /^[^/.~][^/]*:/.test(arg.value));
+          if (local(from)) parsed.reads.push(from);
+          if (local(to)) parsed.writes.push(to);
+        },
+      },
       create: {
         effects: ['network'],
         options: [
@@ -4517,8 +4528,6 @@ const findTakesOne = new Set(
 );
 
 /** curl's short options whose values `curl.finish` reads, by their long names. */
-const curlShort: Record<string, string> = { '--data': '-d', '--header': '-H', '--write-out': '-w', '--form': '-F', '--cookie': '-b' };
-
 const find: CommandSpec = {
   effects: ['fs:read'],
   options: opts(
@@ -6854,19 +6863,44 @@ const programs: Record<string, CommandSpec> = {
       o('-E= --cert=', { role: 'read' }),
       o('--key=', { role: 'read' }),
       o('--cacert=', { role: 'read' }),
-      ...'-d= --data= --data-binary= --data-raw= --data-urlencode= --json= -F= --form= -H= --header= -X= --request= -u= --user= -A= --user-agent= -e= --referer= -b= --cookie= -x= --proxy= -m= --max-time= --connect-timeout= -w= --write-out= -r= --range= -C= --continue-at= --retry= -z= --time-cond= --url='
-        .split(' ')
-        .map((name) => o(name)),
-      ...'-L --location -s --silent -S --show-error -f --fail -k --insecure -I --head -i --include -v --verbose -g --globoff -N --no-buffer -G --get --compressed'
-        .split(' ')
-        .map((name) => o(name)),
+      ...[
+        '-d= --data=',
+        '--data-binary=',
+        '--data-raw=',
+        '--data-urlencode=',
+        '--json=',
+        '-F= --form=',
+        '-H= --header=',
+        '-X= --request=',
+        '-u= --user=',
+        '-A= --user-agent=',
+        '-e= --referer=',
+        '-b= --cookie=',
+        '-x= --proxy=',
+        '-m= --max-time=',
+        '--connect-timeout=',
+        '-w= --write-out=',
+        '-r= --range=',
+        '-C= --continue-at=',
+        '--retry=',
+        '-z= --time-cond=',
+        '--url=',
+        '-L --location',
+        '-s --silent',
+        '-S --show-error',
+        '-f --fail',
+        '-k --insecure',
+        '-I --head',
+        '-i --include',
+        '-v --verbose',
+        '-g --globoff',
+        '-N --no-buffer',
+        '-G --get',
+        '--compressed',
+      ].map((names) => o(names)),
     ),
     finish(parsed) {
-      // Short and long names are listed apart: either may hold the value.
-      const values = (name: string) =>
-        [name, ...(curlShort[name] ? [curlShort[name]] : [])]
-          .flatMap((key) => parsed.options[key] ?? [])
-          .filter((value): value is Arg => value !== true);
+      const values = (name: string) => (parsed.options[name] ?? []).filter((value): value is Arg => value !== true);
       const anything = dynamicArg('…', 'placeholder', false, '');
       // `-O` writes a file named as the URL's last part is, here or in `--output-dir`.
       if (parsed.options['--remote-name']) {

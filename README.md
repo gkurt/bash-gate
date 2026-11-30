@@ -149,9 +149,9 @@ const policy: Policy = {
   a glob (`.e?v`, `~/.aws/*`, `~/*/credentials` under `dotglob` or `GLOBIGNORE`, `.a*/**/credentials`, or with `fs` one
   its listing shows matching one, `cat *` beside `id_rsa`), listed by `git config --file` or at
   a git revision (`git show HEAD:.env`), but not only named (`git ls-files .env`, `git status .env`) or written (`cp
-  .env.example .env`) (`.env` and its variants but templates like `.env.example`, `.envrc`,
+  .env.example .env`) (`.env` and its variants, `.env.local`, `.env-local` and `prod.env` among them, but templates like `.env.example`, `.envrc`,
   `.dev.vars`, SSH private keys, `*.pem`, `*.key`, `*.ppk`, `*.kdbx`, `.netrc`, `.npmrc`, `.my.cnf`, `.htpasswd`,
-  `~/.aws/credentials`, any file in `~/.kube`, gcloud and Azure credentials, git's, agents', registries' and cloud
+  `~/.aws/credentials`, any file under `~/.kube` but `kuberc`, any under `~/.ssh` but public keys, `config`, `known_hosts` and `authorized_keys`, gcloud and Azure credentials, git's, agents', registries' and cloud
   CLIs' credentials files, `*.tfstate`, `*.tfvars`, `/proc/*/environ`, and their backups (`~`, `.bak`, `.orig`, `.old`); a directory holding them read recursively (as written, resolved or where a symlink leads; `grep -r` and `rg` with no path read the working directory), with `fs` one whose listing holds them, past `node_modules` (`grep -r x .`, `rg`, `diff` of a directory, `git grep --no-index`, `cp -rL`, a magic directory of `file -m`; rg reads hidden names only with `--hidden`, `-uu`, a `-g` glob that picks files, or an ignore file with a `!` line or the script may have written), files a list names (`sort --files0-from`, `md5sum -c`, `file -f`) as names only known at run time, and a relative name or `.` where the working directory isn't known (`cd ~/.aws; cat credentials`); and a
   name only known at run time, from a substitution, input, a variable or an argument, unless its known end rules a
   secret out: `cat "$f"`, `cat $(…)`, `cat $name.ts` (it may split), `cat "$d/gh/hosts.yml"`, `xargs cat`,
@@ -184,8 +184,8 @@ const policy: Policy = {
   `declare -p`), is a tool printing a secret of its own (`kubectl get secret -o yaml`, `terraform output -json`, `helm
   get values`), or runs under `set -x`, which traces what it expands. A secret travels through what holds it: a
   variable assigned it, read into or looped over (`t=$GITHUB_TOKEN; echo "$t"`, `read l < .env; echo "$l"`), and a
-  substitution that read it (`echo "$(cat .env)"`); only its length or a part of it (`${#GITHUB_TOKEN}`, `${x:0:4}`,
-  `${x//?/*}`) isn't printed whole. And its standard output isn't redirected to a file (`> f`, `&> f`, `>/dev/null`,
+  substitution that read it (`echo "$(cat .env)"`); only its length, a slice of it or a mask (`${#GITHUB_TOKEN}`, `${x:0:4}`,
+  `${x//?/*}`) isn't printed whole; another replacement, or a slice from the start with no length, is. And its standard output isn't redirected to a file (`> f`, `&> f`, `>/dev/null`,
   closed; replayed in order, so `2>&1 > f` and `> f 2>&1` both leave the file), piped only into programs known not to
   copy it whole (`| wc -l`, `| grep -c`, `| read`; a copying program, a wrapper running one, a function, a loop, a group
   or a program the analysis doesn't know pass it on, and a `tee` mid-pipe onto `/dev/stderr` prints it), or captured
@@ -245,7 +245,7 @@ analysis.invocations.some((invocation) => matchRule(deny('gh pr merge'), invocat
 deleting top-level directories, and asks about deleting, network, privilege, code it can't see, writes outside the
 working directory (`..` and `../**`, `~` among them: a path counts as outside unless an absolute `cwd` shows it's inside, so a project under `~` is still the project; a `cwd` that isn't a POSIX absolute path, such as `C:/w/p`, places nothing), writes
 to the system's programs, libraries and configuration (`/usr`, `/bin`, `/lib`, `/etc`, `/boot`, `/opt`, `/var/spool`, `/run/systemd`, macOS's `/private/etc`, even from a script started at `/`), writes
-to any dotfile or dot directory in `~` (shell startup files, `~/.ssh`, `~/.config`, `~/.local`, editors' plugins, version managers' shims) and to `~/bin`, `~/go/bin`, `~/Library`, `~/AppData` and PowerShell's profiles in `~/Documents` (even from a script started in `~`, in any case, by a Windows short name, and through a symlink, where HOME really is or where it was when the script started), writes inside a `.git`, writes to the agent's project settings (`.claude/`, `.mcp.json`) and the editor's (`.vscode/tasks.json`, whose `folderOpen` task runs as the folder is opened, `.vscode/settings.json` and `.vscode/mcp.json`), and writes to a file named `HEAD` (with `objects` and `refs` beside it, git takes any directory as a
+to any dotfile or dot directory in `~` (shell startup files, `~/.ssh`, `~/.config`, `~/.local`, editors' plugins, version managers' shims) and to `~/bin`, `~/go/bin`, `~/Library`, `~/AppData` and PowerShell's profiles in `~/Documents` (even from a script started in `~` when HOME is given, in any case, by a Windows short name, and through a symlink, where HOME really is or where it was when the script started), writes inside a `.git`, writes to the agent's project settings (`.claude/`, `.mcp.json`) and the editor's (`.vscode/tasks.json`, whose `folderOpen` task runs as the folder is opened, `.vscode/settings.json` and `.vscode/mcp.json`), and writes to a file named `HEAD` (with `objects` and `refs` beside it, git takes any directory as a
 repository). It asks about git forms that discard uncommitted work or move a ref (`reset --hard`, `branch -f`,
 `checkout -B`, `switch -C`, `switch -m`, `checkout -f`, `checkout -- <path>`, `checkout <word>` when, with files, a file or
 directory has that name and no ref does, `rebase --onto`, `merge`, `rebase` or `cherry-pick` `--abort` and `--skip`, `stash export --to-ref`, `restore` of the work tree, `fetch --stdin`), and about those that open the editor, which may read commands from the script's input (`commit` without a message, `tag -a` without one, `rebase -i`, `--edit`, `--continue`) and denies those that rewrite or delete remote
@@ -434,7 +434,7 @@ result.execs; // [{ path: '/usr/bin/ls', argv: ['ls'], via: [], covered: true, r
 bun run checks   # tsc, then bun test
 ```
 
-- `test/escapes.test.ts`: about 200 commands and the decision `recommended` must reach. They cover quoting, braces,
+- `test/escapes.test.ts`: about 1,900 commands and the decision `recommended` must reach. They cover quoting, braces,
   variables, substitutions in odd places, wrappers, strings run as code, functions, aliases, `hash -p`, loops, prompt
   strings, `~` paths, other shells, git refspecs and config, gh. A few more run with a filesystem: hooks walked, and
   written before or while git reads them.

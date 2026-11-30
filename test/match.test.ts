@@ -290,3 +290,26 @@ test.each<[string, Decision]>([
   const policy: Policy = { default: 'allow', rules: [deny({ writes: ['/etc/**', '~/.bashrc'] })] };
   expect(check(source, policy, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
 });
+
+test.each<[string, Decision]>([
+  ['curl --insecure https://example.com', 'deny'],
+  ['curl --insec https://example.com', 'deny'],
+  ['curl -k https://example.com', 'deny'],
+  ['curl -sk https://example.com', 'deny'],
+  ['curl -x http://p:1 https://example.com', 'deny'],
+  ['curl --proxy http://p:1 https://example.com', 'deny'],
+  ['curl -s https://example.com', 'allow'],
+])('an option rule matches curl by either name of an option: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'allow', rules: [deny('curl', { options: ['-k'] }), deny('curl', { options: ['--proxy'] })] };
+  expect(check(source, policy).decision).toBe(expected);
+});
+
+test.each<[string, Decision]>([
+  ['kubectl cp pod:/x /etc/x', 'deny'],
+  ['kubectl cp ns/pod:/x /etc/x', 'deny'],
+  ['kubectl cp /etc/x pod:/x', 'allow'],
+  ['kubectl cp pod:/x ./x', 'allow'],
+])('kubectl cp names the file it writes here: `%s` → %s', (source, expected) => {
+  const policy: Policy = { default: 'allow', rules: [deny({ writes: ['/etc/**'] })] };
+  expect(check(source, policy, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
+});

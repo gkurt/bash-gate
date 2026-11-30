@@ -11,23 +11,24 @@ import type { Arg } from './types.ts';
  * state and variables, and tools' credentials files.
  */
 const secretNames =
-  /^(\.env(\..+|~)?|\.envrc|\.dev\.vars|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|.+\.(pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx|tfstate|tfstate\.backup|tfvars|tfvars\.json)|\.netrc|_netrc|\.pgpass|\.my\.cnf|\.htpasswd|\.git-credentials|\.npmrc|\.pypirc|\.dockercfg|\.vault-token|\.terraformrc|terraform\.rc|credentials\.tfrc\.json|secring\.gpg|\.s3cfg|\.boto|\.yarnrc\.yml|credentials\.json|secrets?\.(ya?ml|json)|\.(bash|zsh)_history)(~|\.(bak|orig|old|save|backup))?$/s;
+  /^(\.env([._-].+|~)?|.+\.env|\.mylogin\.cnf|\.envrc|\.dev\.vars|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|.+\.(pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx|tfstate|tfstate\.backup|tfvars|tfvars\.json)|\.netrc|_netrc|\.pgpass|\.my\.cnf|\.htpasswd|\.git-credentials|\.npmrc|\.pypirc|\.dockercfg|\.vault-token|\.terraformrc|terraform\.rc|credentials\.tfrc\.json|secring\.gpg|\.s3cfg|\.boto|\.yarnrc\.yml|credentials\.json|secrets?\.(ya?ml|json)|\.(bash|zsh)_history)(~|\.(bak|orig|old|save|backup))?$/s;
 
 /** `.env` files that hold no secret: templates (names and placeholders), and source files named after them. */
-const notSecret = /^\.env(\.[^.]+)*?\.((example|sample|template|dist|defaults)|(d\.)?[cm]?[jt]sx?|py|rb|go|rs)$/;
+const notSecret =
+  /^(\.env([._-][^.]+)*?[._-]((example|sample|template|dist|defaults)|(d\.)?[cm]?[jt]sx?|py|rb|go|rs)|(example|sample|template|dist|defaults)\.env)$/;
 
 /** Files named for what they hold in the directory they're in (`.aws/credentials`, `.kube/config`), and their backups. */
 const secretPaths = new RegExp(
   `(^|/)(${[
     String.raw`\.aws/(credentials|sso/cache/.+|cli/cache/.+)`,
-    String.raw`\.kube/(?!kuberc$)[^/]+`,
+    String.raw`\.kube/(?!kuberc$).+`,
     String.raw`\.docker/config\.json`,
     String.raw`\.config/gh/hosts\.yml`,
     String.raw`\.config/gcloud/.+`,
     String.raw`\.azure/.+`,
     String.raw`\.cargo/credentials(\.toml)?`,
     String.raw`\.gnupg/private-keys-v1\.d/.+`,
-    String.raw`\.ssh/(?!(.+\.pub|known_hosts(\.old)?|config|authorized_keys)$)[^/]+`,
+    String.raw`\.ssh/(?!(.+\.pub|known_hosts(\.old)?|config|authorized_keys)$).+`,
     String.raw`\.config/git/credentials`,
     String.raw`\.claude/\.credentials\.json`,
     String.raw`\.codex/auth\.json`,
@@ -45,6 +46,12 @@ const secretPaths = new RegExp(
     String.raw`\.local/share/com\.vercel\.cli/auth\.json`,
     String.raw`\.config/netlify/config\.json`,
     String.raw`\.wrangler/config/default\.toml`,
+    String.raw`\.config/containers/auth\.json`,
+    String.raw`\.config/helm/registry/config\.json`,
+    String.raw`\.gemini/oauth_creds\.json`,
+    String.raw`\.bundle/config`,
+    String.raw`(\.config/pip|\.pip)/pip\.conf`,
+    String.raw`\.nuget/nuget/nuget\.config`,
     String.raw`etc/ssl/private/.+`,
     String.raw`proc/[^/]+(/task/[^/]+)?/environ`,
   ].join('|')})(~|.(bak|orig|old|save|backup))?$`,
@@ -56,11 +63,11 @@ const secretPaths = new RegExp(
  * directory.
  */
 const examples = [
-  ...'.env .env.local .env~ .envrc .dev.vars id_rsa id_dsa id_ecdsa id_ed25519 id_ed25519_sk .netrc _netrc .pgpass .my.cnf .htpasswd .git-credentials .npmrc .pypirc .dockercfg .vault-token .terraformrc terraform.rc credentials.tfrc.json secring.gpg .s3cfg .boto .yarnrc.yml credentials.json secrets.yaml secrets.yml secrets.json secret.yaml .bash_history .zsh_history'.split(
+  ...'.env .env.local .env-local .env_local x.env .mylogin.cnf .env~ .envrc .dev.vars id_rsa id_dsa id_ecdsa id_ed25519 id_ed25519_sk .netrc _netrc .pgpass .my.cnf .htpasswd .git-credentials .npmrc .pypirc .dockercfg .vault-token .terraformrc terraform.rc credentials.tfrc.json secring.gpg .s3cfg .boto .yarnrc.yml credentials.json secrets.yaml secrets.yml secrets.json secret.yaml .bash_history .zsh_history'.split(
     ' ',
   ),
   ...'pem key p12 pfx p8 ppk jks keystore kdbx tfstate tfstate.backup tfvars tfvars.json'.split(' ').map((extension) => `x.${extension}`),
-  ...'.aws/credentials .aws/sso/cache/x.json .aws/cli/cache/x.json .kube/config .docker/config.json .config/gh/hosts.yml .config/gcloud/x .azure/x .cargo/credentials .cargo/credentials.toml .gnupg/private-keys-v1.d/x.key .ssh/x .config/git/credentials .claude/.credentials.json .codex/auth.json .config/github-copilot/x .config/hub .config/glab-cli/config.yml .gem/credentials .m2/settings.xml .m2/settings-security.xml .gradle/gradle.properties .composer/auth.json .config/composer/auth.json .config/rclone/rclone.conf .oci/config .config/doctl/config.yaml .fly/config.yml .local/share/com.vercel.cli/auth.json .config/netlify/config.json .wrangler/config/default.toml etc/ssl/private/x proc/*/environ proc/*/task/*/environ'.split(
+  ...'.aws/credentials .aws/sso/cache/x.json .aws/cli/cache/x.json .kube/config .docker/config.json .config/gh/hosts.yml .config/gcloud/x .azure/x .cargo/credentials .cargo/credentials.toml .gnupg/private-keys-v1.d/x.key .ssh/x .config/git/credentials .claude/.credentials.json .codex/auth.json .config/github-copilot/x .config/hub .config/glab-cli/config.yml .gem/credentials .m2/settings.xml .m2/settings-security.xml .gradle/gradle.properties .composer/auth.json .config/composer/auth.json .config/rclone/rclone.conf .oci/config .config/doctl/config.yaml .fly/config.yml .local/share/com.vercel.cli/auth.json .config/netlify/config.json .wrangler/config/default.toml .config/containers/auth.json .config/helm/registry/config.json .gemini/oauth_creds.json .bundle/config .config/pip/pip.conf .pip/pip.conf .nuget/nuget/nuget.config .kube/x/x .ssh/x/x etc/ssl/private/x proc/*/environ proc/*/task/*/environ'.split(
     ' ',
   ),
 ].map((example) => example.split('/'));
@@ -115,7 +122,13 @@ const shortName = /(^|\/)[^/~]{1,6}~\d+(\.[^/.]{1,3})?$/;
  * ignore it. `short`: a short name may be one, where the word isn't a git revision (`HEAD~1`).
  */
 export function secretFile(path: string, short = true): boolean {
-  const lower = path.toLowerCase().replaceAll('\\', '/');
+  // Windows opens a name with dots or blanks after it, or its unnamed stream, as the file itself (`.env.`, `.env::$DATA`).
+  const lower = path
+    .toLowerCase()
+    .replaceAll('\\', '/')
+    .split('/')
+    .map((part) => (/^\.{1,2}$/.test(part) ? part : part.replace(/::\$data$/, '').replace(/[. ]+$/, '')))
+    .join('/');
   const name = lower.slice(lower.lastIndexOf('/') + 1);
   return (secretNames.test(name) && !notSecret.test(name)) || secretPaths.test(lower) || (short && shortName.test(path));
 }
@@ -280,7 +293,7 @@ export interface Expanded {
   name: string;
   indirect: boolean;
   arithmetic: boolean;
-  /** Only its length, a slice or a replacement of it (`${#x}`, `${x:0:4}`, `${x//?/*}`): not the value whole. */
+  /** Only its length, a slice of it or a mask (`${#x}`, `${x:0:4}`, `${x//?/*}`): not the value whole. */
   partial?: true;
 }
 
@@ -310,7 +323,14 @@ export function expandedNames(node: SyntaxNode): Expanded[] {
       const { parameter, prefix, index, operation } = item;
       const listed = operation?.type === 'Names' || index?.value === '@' || index?.value === '*';
       const alternative = operation?.type === 'Default' && operation.operator.endsWith('+');
-      const partial = prefix === '#' || operation?.type === 'Slice' || operation?.type === 'Replace';
+      // A slice from a place past the start, or of a length given: `${x:0}` and `${x:0:${#x}}` are all of it, and so
+      // may a replacement be (`${x/#/}`).
+      const plain = (word: { value: string } | undefined) => word !== undefined && /^\s*-?\d+\s*$/.test(word.value);
+      const cut =
+        operation?.type === 'Slice' && (plain(operation.length) || (plain(operation.offset) && Number(operation.offset.value) !== 0));
+      // Every character replaced is a mask (`${x//?/*}`).
+      const masked = operation?.type === 'Replace' && /^\$\{\w+\/\/\?\//.test(item.text);
+      const partial = prefix === '#' || cut || masked;
       if (prefix === '!') {
         if (!listed) names.push({ name: parameter, indirect: true, arithmetic: inner });
       } else if (!alternative) {
