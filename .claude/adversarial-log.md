@@ -1964,3 +1964,16 @@ Costs: none on a plain repository. Seen again (round 121): a repository with a s
 Needs a decision:
 - Whether `core.worktree` in `.git/modules/<name>/config` that points back at the submodule's own work tree is accepted. My recommendation: yes; today every repository with a submodule asks on `git status`.
 - Whether a remote that is a local path outside the project is `network:read`: `git fetch` copies another repository's objects in. My recommendation: `fs:read` of that path, so the rule on reads outside decides.
+
+## Round 134: the small programs `recommended` allows by name, against the real ones (eleventh loop, differential), 2026-12-01, see commit
+The reviewer (Opus) read the whole `--help` and man page of some 50 programs and builtins (coreutils 9.4, procps 4.0.4, util-linux 2.39, file 5.45, diffutils 3.10, Bash 5.2) against their specs: 19 case files and 11 run scripts. I re-ran the `INPUTRC` form on a pseudo-terminal (`r134confirm.sh`). 3 new escapes cases.
+Confirmed and fixed:
+- `INPUTRC=~/.ssh/id_rsa read -e -t 1 x` → allow, and readline printed the key line by line in its errors (on a terminal); with a startup file that binds a key to a macro ending in `shell-expand-line`, `INPUTRC=p.rc read -e x` ran `touch` at the first keystroke, with no invocation for it. → `INPUTRC` is a sensitive variable.
+Agreeing: `date -f`, `file -m` and `MAGIC`, `wc` and `du --files0-from`, `diff --from-file`, a secret as any operand of the two-file programs, `md5sum -c`, `pgrep -F`, `ps e`, `printenv`, `mkdir` and `touch` through links, the wrappers, and each builtin's subscripts and numeric words.
+Rejected or left: helpers a leaf program starts by PATH (`file -z`'s decompressors, `diff -l`'s `pr`), which S1 leaves out. `du -X .env` reads patterns and prints nothing. `nice -n -5` has no `privilege`, and without the capability changes nothing. `KSH_VERSION=1 which ls` makes Debian's `which` run `print`.
+Spec errors without a verdict against soundness, left: watch's `-s` and `-f` (not in procps 4.0.4), `rev` keyed twice, `realpath -L` and `readlink -f` given a value, and option values read as files by `stat -c`, `cmp -n`, `nl`, `od`, `join`, `diff --label`, `tr`.
+Costs seen (stricter than the programs are): `nice -5 true` (the old form) asks as `dynamic-command`; `date --resolution` asks; `sha256sum -c SHA256SUMS` asks as a secret read though it prints only names; `file .env` and `date -r .env` ask though neither prints the content; `touch --ref ~/.bashrc x` asks as a write there.
+Needs a decision:
+- `mkdir nohup.out && nohup echo x` writes `~/nohup.out` (nohup falls back to HOME when it can't open `./nohup.out`, on a terminal), with only `./nohup.out` reported. Naming the fallback makes every `nohup` command ask, and escapes.test.ts pins `nohup echo hi` as allowed. My recommendation: leave it; the name is fixed and the content is the command's own output.
+- `ps aux`, `ps -ef`, `pgrep -a`, `pgrep -fl` print other processes' command lines, which carry tokens (round 128's `/proc/<pid>/cmdline`, seen again). My recommendation: `secrets:read` for the forms that print arguments, with `/proc/*/cmdline`; `ps aux` asking is the cost, and agents run it.
+- The stricter verdicts above: `nice -5`, `date --resolution`, `sha256sum -c`. My recommendation: fix `nice -N` and `date --resolution`, which are misreads.
