@@ -2012,3 +2012,19 @@ Confirmed and fixed:
 - `LC_ALL=zh_TW.BIG5`, then `echo "両\"; touch pwned; #"` → allow with one `echo`, and Bash ran the second command: it reads a character at a time in its locale, and in BIG5 the last byte of `両` in UTF-8 with the backslash after it is one character, so the string ends at the first quote. → Setting `LC_ALL`, `LC_CTYPE` or `LANG` to anything but the C locale or a UTF-8 one is a finding, and `LOCPATH`, which names where locales are loaded from, is a sensitive variable.
 Costs: `LANG=en_US` or `LC_ALL=en_US.ISO-8859-1` asks, though a one-byte charset is harmless; `LC_ALL=C` and UTF-8 locales are as before. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 138: the filesystem interface (eleventh loop), 2026-12-01, see commit
+The reviewer (Opus) drove `check` and `checkAsync` with in-memory filesystems that answer `undefined`, throw, lack methods, lie or never settle, and with fixture trees through Node's. 3 new analyze.test cases; one existing case gained the manifest it didn't say it had.
+Confirmed and fixed:
+- An `undefined` real path, from a filesystem that has `realpath`, was taken as "no link" in three places, with a need recorded and no finding: a file matched by a pattern or in a directory read whole (`cat docs/*`, `grep -r foo docs` with `docs/notes -> ~/.ssh/id_rsa`), git's own files (`.git/MERGE_MSG`), and the project's own `Cargo.toml` it couldn't read. A `snapshot` of the project without its links' real paths gave allow. → A link that may lead to a secret, an `unknown-file` finding, and a manifest that may name a workspace.
+- `checkAsync` returned allow with those needs outstanding at 8 and 50 rounds, when `realpath` fails `ENOENT` on a link `lstat` sees (asked again each round, never answered). → Asks, by the same fix.
+- A committed loop of links (`src/a -> b`, `b -> a`) or a 5000-character submodule path made `check` throw `ELOOP` or `ENAMETOOLONG`, on `rg foo` and on `git status`. → Unknown answers.
+- `git config -f /dev/zero --list` and `ssh -F /dev/zero` had the filesystem read a device. → Nothing under `/dev`, `/proc` or `/sys` is read.
+Documentation corrected: THREAT_MODEL said a missing method is an `unknown-file` finding; without `realpath` no link is looked for, and without `readdir` no listing, as the code's comments said. README said needs left after the last round always ask. THREAT_MODEL now tells a host to take a throw, a rejection or no answer as a refusal.
+Agreeing: `snapshot` answers unknown outside its records, never absent; errors of other kinds propagate and none is read as absent; include chains past the round limit ask; CRLF and BOM in git's files; every write before a read of `package.json`, `.npmrc`, `.husky/*` and `bunfig.toml`.
+Rejected or left: a `realpath` that returns its argument unchanged takes every link's protection away: the host's contract, now implied by the documentation. A promise that never settles leaves `checkAsync` waiting, with no timeout option. A filesystem whose `readFile` ignores the encoding, or whose `readdir` gives objects, crashes with a TypeError (fails closed).
+Costs: none measured on a complete filesystem. Seen: `checkAsync`'s 8 rounds are fewer than `node_modules` is deep, so `git switch main` asks under it where `check` allows.
+Needs a decision:
+- `EACCES` and `EPERM` still propagate (analyze.test.ts pins `EACCES`), so a committed `package.json -> /root/package.json` makes `npm test` throw. My recommendation: unknown answers too.
+- A committed `package.json -> /dev/stdin` or a FIFO blocks Node's `readFileSync`. My recommendation: ask `realpath` before reading where the filesystem has it, at the price of a call a file.
+- `checkAsync`'s default of 8 rounds against trees deeper than that. My recommendation: 16.

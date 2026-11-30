@@ -21,9 +21,11 @@ The integration may provide `fs`, the filesystem as it is before the command run
 `readFile` and `readFileBuffer` to inspect repository-controlled configuration, scripts and Git's index, `readdir` to
 list directories, and `realpath` and `lstat` to resolve paths. Each is optional. Each answers `null`, or throws
 `ENOENT`, `ENOTDIR` or `EISDIR`, when nothing is there (for `realpath`, with `lstat` telling a dangling symlink from
-nothing), and `undefined` when it doesn't know. They use `/`-separated paths, and other errors propagate to the
-caller. An unknown answer, or a missing method, is an `unknown-file` finding, so it can't lead to an allow, except
-where a real path is unknown: then the file may be anywhere, which a write rule may match and a read may be of a
+nothing), and `undefined` when it doesn't know. They use `/`-separated paths; a loop of symlinks or a name too long
+(`ELOOP`, `ENAMETOOLONG`) is an unknown answer, and other errors propagate to the caller. An unknown answer from a
+method the filesystem has is an `unknown-file` finding where the verdict depends on it, so it can't lead to an allow;
+a filesystem with no `realpath` shows no symlinks, and one with no `readdir` no listings, so what those would show
+isn't looked for, as without `fs`. Where a real path is unknown: then the file may be anywhere, which a write rule may match and a read may be of a
 secret (`secrets:read`), as after a checkout that may bring in a symlink; `check`
 throws on a promise, and `checkAsync` fetches unknown answers and analyses again. Without `fs`, the limits below apply.
 
@@ -159,7 +161,9 @@ finding retains a known denial, so S4 is also tested directly where bypasses sho
 
 **S5. Fail closed.** No shell input makes the analysis or the policy throw, or run without bound: past a work budget,
 the walk stops with a `too-deep` finding. A syntax node the analysis doesn't know (a newer parser) becomes a finding.
-The parser version is pinned. Errors thrown by caller-supplied filesystem callbacks propagate to the caller.
+The parser version is pinned. Errors thrown by caller-supplied filesystem callbacks propagate to the caller, which
+must take a throw, a rejection or an answer that never comes as a refusal: a file the repository holds can be one
+the filesystem can't read (no permission, a FIFO, a link to a device).
 
 **S6. Under enforcement, an exec the analysis doesn't cover doesn't run.** With `bash-gate/trace` in `enforce` mode,
 every exec the shell makes, or a wrapper it follows makes (`env`, `xargs`, `find -exec`: a program without

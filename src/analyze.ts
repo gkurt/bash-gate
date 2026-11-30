@@ -4203,6 +4203,8 @@ class Walker {
   /** Whether `path` is a symlink to what holds secrets, by the filesystem. */
   leadsToSecret(path: string): boolean {
     const real = this.files!.realpath(path);
+    // Where it leads isn't known, by a filesystem that could say: it may lead to one.
+    if (real === undefined) return this.files!.links;
     return typeof real === 'string' && real !== path && (secretFile(real, false) || secretDirectory(real));
   }
 
@@ -4495,8 +4497,14 @@ class Walker {
         const real = this.files!.realpath(dir);
         for (const name of gitStateFiles) {
           const led = this.files!.realpath(`${dir === '/' ? '' : dir}/${name}`);
-          // A filesystem that can't say where links lead shows none, here as elsewhere.
-          if (typeof led !== 'string' || typeof real !== 'string' || led === `${real === '/' ? '' : real}/${name}`) continue;
+          // A filesystem that can't say where links lead shows none, here as elsewhere; one that can and doesn't
+          // know of this file may be hiding one.
+          if (led === null || !this.files!.links) continue;
+          if (led === undefined || typeof real !== 'string') {
+            this.finding(ctx, 'unknown-file', `Where \`${dir}/${name}\` leads isn't known`, call.span);
+            continue;
+          }
+          if (led === `${real === '/' ? '' : real}/${name}`) continue;
           this.finding(ctx, 'unknown-file', `\`${dir}/${name}\` is a link to another file, which git reads and prints from`, call.span);
         }
       }
@@ -5062,6 +5070,8 @@ class Walker {
     // A quoted key may spell a letter as an escape (`"workspac\u0065"`): with one anywhere, the key may be there.
     const escaped = /\\[uUx]/;
     let found = typeof own === 'string' && (escaped.test(own) || /(^|[\s{,.])["']?workspace["']?\s*=\s*["']/m.test(own));
+    // A manifest that's there and can't be read may name one.
+    if (own === undefined) found = true;
     // Every one is asked for, so a filesystem that answers later learns of them all at once.
     // cargo looks up from where it really is: a start reached through a symlink has other directories above it.
     const real = files.physical(this.start);

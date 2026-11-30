@@ -332,7 +332,8 @@ known `HOME`, a path set in a conditional include): that's an `exec-config` find
   (Node) or message (just-bash) starts `ENOENT`, `ENOTDIR` or `EISDIR`; other errors propagate. Where `realpath` finds
   nothing, `lstat(path)` tells a dangling symlink, where a write would land is unknown, from nothing at all, whose
   parent is tried instead, so files that don't exist yet have a real path. Without `lstat`, that isn't known.
-- What isn't known, a missing method or `undefined`, becomes an `unknown-file` finding, and an entry in
+- What isn't known and the verdict depends on becomes an `unknown-file` finding (`undefined`, a loop of symlinks, a
+  name too long; without `realpath` no symlink is looked for, and without `readdir` no listing), and an entry in
   `analysis.needs` for a method the filesystem has: `{ kind: 'file' | 'bytes' | 'realpath' | 'directory', path }`.
   `check` needs answers at once, and throws a `TypeError` on a promise; `checkAsync` takes either.
 - git looks into every repository its index records as a gitlink, `.gitmodules` or not: `git status` runs its
@@ -379,7 +380,7 @@ const verdict = await checkAsync('git commit -m wip', recommended, { cwd, fs: ov
 ```
 
 Only content that names the next file costs a round: finding `.git` above a directory takes one, its hooks and
-includes another, and listing the work tree one for each level of directories in it. Needs left after the last round stay findings, so the command asks.
+includes another, and listing the work tree one for each level of directories in it. What the verdict depends on and still isn't known after the last round stays a finding, so the command asks; a need that changes nothing may be left beside an allow.
 
 ## Running under the supervisor
 

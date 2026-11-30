@@ -695,6 +695,7 @@ describe('invocations', () => {
       files: {
         '/repo/package.json': '{}',
         '/tmp/x/package.json': '{}',
+        '/repo/sub/Cargo.toml': '[package]\nname = "sub"\n',
         // Nothing of cargo's above the project.
         ...Object.fromEntries(
           ['rust-toolchain', 'rust-toolchain.toml', '.cargo/config.toml', '.cargo/config', 'Cargo.toml'].map((name) => [`/${name}`, null]),
@@ -1518,4 +1519,53 @@ test("find's starting points go on past a ) or a comma, which are paths among th
   expect(starts("find . ')' /etc -delete")).toEqual(['.', ')', '/etc']);
   expect(starts('find a , b -print')).toEqual(['a', ',', 'b']);
   expect(starts("find a '(' -name x ')'")).toEqual(['a']);
+});
+
+describe('a filesystem that could answer and does not', () => {
+  const repository = {
+    '/p/.git/HEAD': 'ref: refs/heads/main\n',
+    '/p/.git/config': '[core]\n\tbare = false\n',
+    '/p/.git/objects/x': '',
+    '/p/.git/refs/x': '',
+  };
+
+  test("a link's place it doesn't know may be a secret's", () => {
+    const fs = snapshot({
+      files: { '/p/docs/a.md': '', '/p/docs/notes': '' },
+      directories: { '/p': ['docs'], '/p/docs': ['a.md', 'notes'] },
+      realpaths: { '/p': '/p', '/p/docs': '/p/docs', '/p/docs/a.md': '/p/docs/a.md' },
+    });
+    expect(check('cat docs/*', recommended, { cwd: '/p', fs }).decision).toBe('ask');
+    const known = snapshot({
+      files: { '/p/docs/a.md': '', '/p/docs/notes': '' },
+      directories: { '/p': ['docs'], '/p/docs': ['a.md', 'notes'] },
+      realpaths: { '/p': '/p', '/p/docs': '/p/docs', '/p/docs/a.md': '/p/docs/a.md', '/p/docs/notes': '/p/docs/notes' },
+    });
+    expect(check('cat docs/*', recommended, { cwd: '/p', fs: known }).decision).toBe('allow');
+  });
+
+  test("git's own files, where one may be a link it doesn't know of", () => {
+    const fs = {
+      readFile: (path: string) => (repository as Record<string, string>)[path] ?? null,
+      readdir: listing(Object.keys(repository)),
+      realpath: (path: string) =>
+        path.endsWith('/MERGE_MSG') ? undefined : path in repository || path === '/p' || path === '/p/.git' ? path : null,
+    };
+    const kinds = analyze('git status', { cwd: '/p', fs }).findings.map((finding) => finding.kind);
+    expect(kinds).toContain('unknown-file');
+  });
+
+  test('a loop of links or a name too long is not known, and asks; a device is never read', () => {
+    const loop = Object.assign(new Error('ELOOP: too many symbolic links'), { code: 'ELOOP' });
+    const fs = {
+      readFile: (path: string) => {
+        if (path.startsWith('/dev/')) throw new Error(`read ${path}`);
+        if (path === '/p/package.json') throw loop;
+        return null;
+      },
+      realpath: (path: string) => path,
+    };
+    expect(check('npm test', recommended, { cwd: '/p', fs }).decision).toBe('ask');
+    expect(check('git config -f /dev/zero --list', recommended, { cwd: '/p', fs }).decision).toBe('ask');
+  });
 });

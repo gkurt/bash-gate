@@ -63,9 +63,21 @@ function settle<T, R>(
   return isPromise(value) ? value.then(done, failed) : done(value);
 }
 
+/**
+ * Something is there that can't be followed: a loop of symlinks, or a name too long. A repository may hold either, so
+ * it's what isn't known, not an error of the filesystem's.
+ */
+function unreadable(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  const named = typeof code === 'string' ? code : typeof message === 'string' ? /^E[A-Z]+/.exec(message)?.[0] : undefined;
+  return named === 'ELOOP' || named === 'ENAMETOOLONG';
+}
+
 const same = <T>(value: T): T => value;
-const nothing = (error: unknown): null => {
+const nothing = (error: unknown): null | undefined => {
   if (absent(error)) return null;
+  if (unreadable(error)) return undefined;
   throw error;
 };
 
@@ -85,6 +97,7 @@ export function answer<K extends Need['kind']>(fs: FileSystem, kind: K, path: st
         () => fs.realpath!(path),
         same,
         (error) => {
+          if (unreadable(error)) return undefined;
           if (!absent(error)) throw error;
           // Something there that has no real path is a dangling symlink: where it leads isn't known.
           if (!fs.lstat) return undefined;
@@ -139,6 +152,8 @@ export class Probe {
 
   ask<K extends Need['kind']>(kind: K, path: string): Answers[K] | null | undefined {
     const key = `${kind}\0${path}`;
+    // A device or a process's file has no contents to judge, and reading one may never end (`/dev/zero`, `/dev/stdin`).
+    if ((kind === 'file' || kind === 'bytes') && /^\/(dev|proc|sys)(\/|$)/.test(path)) return undefined;
     if (!this.known.has(key)) {
       const value = answer(this.fs, kind, path);
       if (isPromise(value)) {
@@ -154,6 +169,11 @@ export class Probe {
 
   readFile(path: string): string | null | undefined {
     return this.ask('file', path);
+  }
+
+  /** Whether the filesystem can say where symlinks lead at all. */
+  get links(): boolean {
+    return answers(this.fs, 'realpath');
   }
 
   /** Whether the filesystem can list directories at all. */
