@@ -190,6 +190,24 @@ export function secretGlob(glob: string, dots = false, anywhere = false): boolea
 }
 
 /** What a backup of a file adds to its name, as `secretNames` reads it. */
+/**
+ * The directories that hold secrets which a pattern for a directory may name: `~/.ss?` is `~/.ssh`, and `~/.c*g/g*`
+ * `~/.config/gcloud`. A wildcard matches a leading dot only with `dots`.
+ */
+export function secretDirectories(pattern: string, dots = false): string[] {
+  const parts = pattern.toLowerCase().split('/');
+  const found = new Set<string>();
+  for (const example of examples) {
+    const dirs = example.slice(0, -1);
+    for (let size = 1; size <= Math.min(dirs.length, parts.length); size++) {
+      const tail = parts.slice(-size);
+      if (dirs.slice(0, size).every((dir, i) => dir !== '*' && globPart(tail[i]!, dots).test(dir)))
+        found.add([...parts.slice(0, -size), ...dirs.slice(0, size)].join('/'));
+    }
+  }
+  return [...found];
+}
+
 const backups = ['~', '.bak', '.orig', '.old', '.save', '.backup'];
 
 /**

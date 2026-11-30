@@ -1925,3 +1925,16 @@ Still open from before: round 87 (tracked secrets printed by `git diff`, `show`,
 
 ## Decided: rounds 126 and 130's secret variable names, 2026-11-30, see commit
 The user chose to add them. A database's or a queue's `_URL` or `_URI` (`MONGODB_URI`, `REDIS_URL`, `POSTGRES_URL`, `DB_URL`), a last word `WEBHOOK`, `COOKIE` or `COOKIES`, a key by its encoding (`KEY_JSON`, `KEY_PEM`, `KEY_HEX`, `KEY_DER`), and a last word ending in `KEY` with no `_` (`SSHKEY`, `PRIVATEKEY`, and so `MONKEY`; not `PUBKEY` or `PUBLICKEY`). Costs: `echo "$REDIS_URL"` and the like ask. `SITE_URL`, `API_URL`, `COOKIE_DOMAIN` and `WEBHOOK_PORT` don't. No everyday verdict moved.
+
+## Round 132: the working directory when it isn't certain, against Bash 5.2 (eleventh loop, differential), 2026-12-01, see commit
+The reviewer (Opus) took round 129's shape (a `cd` that may have failed) to writes, deletes, project code and the other reads. I re-ran five forms on a fake key (`r132confirm.sh`). 7 new escapes cases and 5 match.test rows.
+Confirmed and fixed:
+- `cd ~; cd .ssh; cat mykey` → allow, printing the key (also `cd; cd .ssh`, `cd /home; cd u; cd .ssh`, by `< mykey`, `$(< mykey)`, `base64`, and `cp mykey ~/proj/k`, which brought the key into the project): round 129 remembered a directory only when the `cd` could be placed, and a relative one from an unknown directory can't. → It's under each directory entered before, or under wherever the shell is.
+- `cd ~/.ss?; cat mykey` and `cd ~/.ss*` → allow. → A pattern is each secret directory it may name.
+- `OLDPWD=~/.ssh; cd -; cat mykey`, `shopt -s cdable_vars; s=~/.ssh; cd s; cat mykey`, `pushd -n ~/.ssh; popd; cat mykey` → allow. → The directory OLDPWD holds, the one the variable holds, and one put on the stack are remembered.
+- The 16 kept dropped the 17th. → 32, and past that the shell may be anywhere: a relative read asks.
+Agreeing: every relative write and delete with the directory unknown asks ("maybe outside"), in each way of writing and sequencing; `git status`, `npm test`, `make`, `./script.sh` and `source` there ask; reads after a `cd` that was remembered ask in every form.
+Rejected or left: `cd "$d"; cat mykey` with a directory only known at run time is allowed, as `cat "$d/mykey"` is: a name that isn't a secret's in a directory nothing is known of.
+Costs (seen, not from this round): `cd sub; echo x > f` asks though both places are in the project, and so does `cd sub || exit; echo x > f`, where the directory is certain. No everyday verdict moved.
+Needs a decision:
+- Whether a write after `cd X || exit` or under `set -e` is placed in X: it asks today as "maybe outside". My recommendation: place it, as the script goes no further when the `cd` fails; it turns asks into allows, so it's yours to say.

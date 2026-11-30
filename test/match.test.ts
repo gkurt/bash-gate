@@ -313,3 +313,13 @@ test.each<[string, Decision]>([
   const policy: Policy = { default: 'allow', rules: [deny({ writes: ['/etc/**'] })] };
   expect(check(source, policy, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
 });
+
+test.each<[string, Decision]>([
+  ['shopt -s cdable_vars; s=~/.ssh; cd s; cat mykey', 'ask'],
+  ['OLDPWD=~/.ssh; cd -; cat mykey', 'ask'],
+  ['cd ~; cd .ssh; cat mykey', 'ask'],
+  ['cd /; cd home/u/.ssh; cat mykey', 'ask'],
+  ['cd ~; cd proj; cat README.md', 'allow'],
+])('recommended checks a relative read where a cd may have gone: `%s` → %s', (source, expected) => {
+  expect(check(source, recommended, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);
+});

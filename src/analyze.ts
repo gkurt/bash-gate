@@ -29,6 +29,7 @@ import {
   printsEnvironment,
   secretDirectory,
   secretFile,
+  secretDirectories,
   secretGlob,
   secretSuffix,
   secretVariable,
@@ -2939,8 +2940,13 @@ class Walker {
           // to a directory from earlier, which the analysis doesn't keep.
           const end = values.indexOf('--');
           const options = end === -1 ? values : values.slice(0, end);
-          if (options.includes('-n')) break;
           const operands = end === -1 ? values : values.slice(end + 1);
+          // A directory put on the stack is where a later `popd` or `pushd` goes.
+          if (options.includes('-n')) {
+            for (const value of operands)
+              if (value !== undefined && !value.startsWith('-')) enter(state, resolvePath(state.cwd, value, homeOf(state)) ?? value);
+            break;
+          }
           const rotates = end === -1 && operands.some((value) => value !== undefined && /^[+-]\d+$/.test(value));
           if (operands.length === 0 || rotates) {
             state.failedCwd = { cwd: state.cwd };
@@ -2988,7 +2994,28 @@ class Walker {
         state.cwd = physical === undefined && real !== logical ? undefined : real;
         // Logically, a `..` path that isn't there is tried again as the kernel reads it: up from where a symlink leads.
         const given = arg?.kind === 'static' ? arg.value : undefined;
-        if (logical !== undefined && state.entered.size < 16) state.entered.add(logical);
+        const home = homeOf(state);
+        if (logical !== undefined) {
+          enter(state, logical);
+        } else if (target === '-') {
+          const old = state.vars.get('OLDPWD');
+          if (old?.kind === 'static') enter(state, old.value);
+        } else if (arg?.kind === 'static') {
+          // A relative name from a directory that's no longer known is under one of those entered before, or wherever
+          // the shell is; and a variable's name, with cdable_vars, is the directory it holds.
+          if (/^[/~]/.test(arg.value)) {
+            enter(state, resolvePath(from, arg.value, home) ?? arg.value);
+          } else {
+            // Not from one that's such a guess itself, so that a loop of them settles.
+            const bases = [...state.entered].filter((dir) => !dir.startsWith(guess));
+            for (const dir of bases) enter(state, guess + (resolvePath(dir, arg.value, home) ?? `${dir}/${arg.value}`));
+            enter(state, guess + arg.value);
+          }
+          const held = /^[A-Za-z_]\w*$/.test(arg.value) ? state.vars.get(arg.value) : undefined;
+          if (held?.kind === 'static') enter(state, resolvePath(from, held.value, home) ?? held.value);
+        } else if (arg?.kind === 'dynamic' && arg.reason === 'glob' && arg.pattern !== undefined) {
+          enter(state, arg.pattern);
+        }
         // Bash looks before each `..` too: with `lnk/../deep/..`, a `deep` that isn't beside the link sends it the
         // kernel's way, though the folded path is there.
         if (physical === false && given?.split('/').includes('..') && logical?.startsWith('/')) {
@@ -5594,9 +5621,14 @@ class Walker {
       // A relative name where the directory is one of those a `cd` named, which may have failed: `cd ~/.ssh; cat mykey`.
       const relative = /^~\+(\/|$)/.test(arg.value) ? `.${arg.value.slice(2)}` : /^[/~]/.test(arg.value) ? undefined : arg.value;
       if (call.cwd === undefined && relative !== undefined) {
-        for (const dir of call.entered ?? []) {
+        for (const entry of call.entered ?? []) {
+          if (entry === anywhere) return true;
+          const dir = entry.startsWith(guess) ? entry.slice(guess.length) : entry;
           const there = resolvePath(dir, relative, call.home) ?? `${dir}/${relative}`;
           if (secretFile(there, short) || (relative === '.' && secretDirectory(there))) return true;
+          // A directory named by a pattern (`cd ~/.ss?`) is any it matches.
+          if (/[*?[]/.test(dir) && secretDirectories(dir, call.dots).some((named) => secretFile(`${named}/${relative}`, short)))
+            return true;
         }
       }
       const real = resolved && realpaths?.[resolved];
@@ -7128,6 +7160,17 @@ function foldedRest(rest: string): string {
 }
 
 /** What follows a tilde's directory that isn't placed: `~+` is the working directory, placed when that's known. */
+/** Marks a directory in `State.entered` that a relative `cd` from an unknown one may have reached. */
+const guess = '?/';
+
+/** Stands in `State.entered` for more directories than it keeps: the shell may then be anywhere. */
+const anywhere = '?/*';
+
+/** Remembers a directory a `cd` named (see `State.entered`): 32 of them, so that a loop that enters more settles. */
+function enter(state: State, dir: string): void {
+  state.entered.add(state.entered.size < 32 || state.entered.has(dir) ? dir : anywhere);
+}
+
 function tildeRest(path: string, cwd: string | undefined): string | undefined {
   const tilde = /^~([^/]+)(.*)$/s.exec(path);
   return tilde && (tilde[1] !== '+' || cwd === undefined) ? tilde[2] : undefined;
