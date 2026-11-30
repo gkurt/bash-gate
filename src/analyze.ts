@@ -2979,10 +2979,22 @@ class Walker {
         state.cwd = physical === undefined && real !== logical ? undefined : real;
         // Logically, a `..` path that isn't there is tried again as the kernel reads it: up from where a symlink leads.
         const given = arg?.kind === 'static' ? arg.value : undefined;
-        if (physical === false && given?.split('/').includes('..') && this.files && logical?.startsWith('/')) {
-          const there = this.files.realpath(logical);
-          if (there === null) state.cwd = this.openedPath(from, given, homeOf(state));
-          else if (there === undefined) state.cwd = undefined;
+        // Bash looks before each `..` too: with `lnk/../deep/..`, a `deep` that isn't beside the link sends it the
+        // kernel's way, though the folded path is there.
+        if (physical === false && given?.split('/').includes('..') && logical?.startsWith('/')) {
+          const parts = given.split('/');
+          // Up to the first `..` the folded path is the kernel's, and there or not for both.
+          const folded = parts.indexOf('..');
+          const before = parts.flatMap((part, at) =>
+            part === '..' && at > folded ? [resolvePath(from, parts.slice(0, at).join('/'), homeOf(state))] : [],
+          );
+          const there = [...before, logical].map((path) =>
+            path === undefined || !this.files || this.changed(path, ctx, 'links') === true ? undefined : this.files.realpath(path),
+          );
+          const missing = there.indexOf(null);
+          const unknown = there.indexOf(undefined);
+          if (missing !== -1 && (unknown === -1 || missing < unknown)) state.cwd = this.openedPath(from, given, homeOf(state));
+          else if (unknown !== -1 && (this.files || before.length > 0)) state.cwd = undefined;
         }
         break;
       }

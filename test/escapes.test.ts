@@ -2871,6 +2871,32 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     'ask',
     disk({ '/w/p/x': '' }, { '/w/p/l': '/home/me/sub' }, ['/home/me/sub', '/home/me/.ssh']),
   ],
+  [
+    'a logical cd with a directory before a later .. that is not there, though the folded path is',
+    'cd l/../deep/.. && echo k > x',
+    'ask',
+    disk({ '/w/p/x': '' }, { '/w/p/l': '/w/out/deep' }, ['/w/out/deep']),
+  ],
+  [
+    'the same in two steps',
+    'cd l && cd ../deep/.. && echo k > x',
+    'ask',
+    disk({ '/w/p/x': '' }, { '/w/p/l': '/w/out/deep' }, ['/w/out/deep']),
+  ],
+  [
+    "the same into another repository's config",
+    'cd l/../deep/.. && git status',
+    'ask',
+    disk({ ...repository('/w/p/.git'), '/w/out/.git/config': '[core]\n\tfsmonitor = touch x\n' }, { '/w/p/l': '/w/out/deep' }, [
+      '/w/out/deep',
+    ]),
+  ],
+  [
+    'a logical cd with every directory before a .. there',
+    'cd src/../lib/.. && echo k > x',
+    'allow',
+    disk({ '/w/p/src/a': '', '/w/p/lib/b': '' }),
+  ],
   ['a logical cd whose .. path is there', 'cd src/../lib && echo k > x', 'allow', disk({ '/w/p/src/a': '', '/w/p/lib/b': '' })],
   [
     'a pnpm builtin alias, which wins over a script of that name',
