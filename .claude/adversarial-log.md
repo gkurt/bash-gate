@@ -1872,3 +1872,14 @@ Agreeing: every assignment form onto every sensitive name asks; integers through
 Rejected or left: `export -n PATH` leaves children without one, and glibc's default has no `.` (the reviewer's stubs weren't found). `declare -u PS4; PS4='$(echo hi)'` runs `ECHO HI`, as in round 124. Names the `sensitive` list lacks (`LOCPATH`, `XDG_CONFIG_DIRS`, `AWKLIBPATH`, `JAVA_TOOL_OPTIONS`, `GEM_PATH`, `GOFLAGS`, `DOCKER_CONFIG`, `AWS_CONFIG_FILE`): every program that reads them asks today.
 Costs: `x=1; declare -n r=x; r=2; ls` asks with four reasons, though r's target is known (seen, not from this round). No everyday verdict moved.
 Needs a decision: none.
+
+## Round 127: src/cover.ts and src/trace/ against real execs (tenth loop, differential), 2026-11-30, see commit
+The reviewer (Opus) ran some 60 scripts under the tracer in both modes, with an `LD_PRELOAD` helper for the exotic execs, and read the supervisor. No under-enforcement: no exec was covered that wasn't the predicted one. The new trace.test case covers both fixes (run in WSL).
+Confirmed and fixed (over-enforcement):
+- `dash -c 'ls'` (also `env dash -c`, `xargs dash -c`) had `ls` refused in `enforce` mode: src/trace/index.ts sees through `bash`, `sh` and `dash`, and src/cover.ts took only `bash` and `sh` out of the wrappers, so dash's children were checked against the level above's predictions. → `dash` in both.
+- With the run's PATH `/usr/local/bin:/usr/bin`, `env -i ls`, `env -u PATH ls`, `env -i xargs echo` and `command -p ls` were refused: with no PATH, glibc and Bash search `/bin:/usr/bin`, and `/bin/ls` isn't in a directory of the run's PATH. → A file found in `/bin`, `/usr/bin`, `/sbin` or `/usr/sbin` is accepted when it really is a file in a directory of the run's PATH.
+Agreeing: `find -exec`, `xargs` and `env` in every form, the wrappers, `flock`, `watch`, `hash -p`, `exec`; `execveat` and `fexecve` reported by their real path, a memfd and `/proc/self/fd/N` uncovered, `int 0x80` killed, a vfork child checked under its parent's role, another `argv[0]` uncovered; startup files, `SHELL`, `LD_PRELOAD` and helpers all findings.
+Rejected or left: a bare `~+`, `~-` or `~user` word covers any absolute path, and a word that may split covers option words (round 114's choices); the tracer checks program, path and argv, not the directory or environment; processes under git, sort and `#!` scripts aren't checked, by design. watch's `-s=` and `-f` in the spec aren't in procps 4.0.4 (watch refuses them).
+Costs: none.
+Needs a decision:
+- Seen again (round 114): once a finding that excuses unseen code is approved (`dynamic-arithmetic`, say), `enforce` checks nothing else in that script. My recommendation: say so in THREAT_MODEL's layer-3 section, and leave the behaviour.

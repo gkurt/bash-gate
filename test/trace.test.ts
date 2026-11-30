@@ -291,6 +291,20 @@ while os.waitpid(sub, os.WNOHANG) == (0, 0):
     expect(dash.execs.filter(({ refused }) => refused)).toEqual([]);
   });
 
+  test("what dash starts is checked as its own, and a search with no PATH finds the system's file", async () => {
+    fresh();
+    const dash = await run("dash -c 'ls >/dev/null'", options({ env: { PATH: '/usr/bin:/bin' } }));
+    expect(dash.execs.map(({ covered, refused }) => [covered, refused])).toEqual([
+      [true, false],
+      [true, false],
+    ]);
+    const wrapped = await run("env dash -c 'ls >/dev/null'", options({ env: { PATH: '/usr/bin:/bin' } }));
+    expect(wrapped.execs.filter(({ refused }) => refused)).toEqual([]);
+    // glibc's own path is `/bin:/usr/bin`, which finds `/bin/ls` where PATH has only `/usr/bin`.
+    const bare = await run('env -i ls >/dev/null; command -p ls >/dev/null', options({ env: { PATH: '/usr/local/bin:/usr/bin' } }));
+    expect(bare.execs.filter(({ refused }) => refused)).toEqual([]);
+  });
+
   test('a relative path from a directory a symlink leads elsewhere is refused', async () => {
     fresh();
     const other = join(dir, 'other');

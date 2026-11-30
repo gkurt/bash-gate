@@ -332,13 +332,20 @@ function real(path: string): string | undefined {
   }
 }
 
+const defaultSearch = new Set(['/bin', '/usr/bin', '/sbin', '/usr/sbin']);
+
 /** Whether the file an exec runs is the one the invocation names: its path, or the name found on `PATH`. */
 function placed(invocation: Invocation, at: Where & { path: string }): boolean {
   // What the kernel ran isn't the text folded: `link/..` and `/proc/self/cwd/..` lead elsewhere.
   if (followsLinks(at.path)) return false;
   // The supervisor reads a relative path from where the process really is: the path is absolute here.
   const run = at.path.startsWith('/') ? posix.normalize(at.path) : posix.normalize(posix.join(at.cwd, at.path));
-  if (invocation.path === undefined) return at.path.startsWith('/') && at.search.has(dirname(run));
+  if (invocation.path === undefined) {
+    if (!at.path.startsWith('/')) return false;
+    if (at.search.has(dirname(run))) return true;
+    // With no PATH (`env -i ls`, `command -p ls`), glibc and Bash search their own: the same file where `/bin` is `/usr/bin`.
+    return defaultSearch.has(dirname(run)) && at.search.has(dirname(real(run) ?? run));
+  }
   // A relative path from a directory only known at run time may be from any: it's the path as given there.
   if (invocation.cwd === undefined && !invocation.path.startsWith('/') && !invocation.path.startsWith('~'))
     return at.path.endsWith(`/${invocation.path}`);

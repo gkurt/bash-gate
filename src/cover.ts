@@ -12,7 +12,7 @@ export const unseen = new Set<FindingKind>([
   'dynamic-command',
   'unknown-alias',
 ]);
-const shells = new Set(['bash', 'sh']);
+const shells = new Set(['bash', 'sh', 'dash']);
 
 /** The wrappers an invocation runs under, outermost first, without the shells between them. */
 export function wrappers(invocation: Invocation): string[] {
