@@ -1819,3 +1819,15 @@ Agreeing: writes through links that are there (direct, `X/../y`, cp's and mv's t
 Rejected or left: when the folded directory can't be entered (`mkdir -m 000 deep`), Bash also goes the kernel's way; the probe's filesystem throws there, which fails closed. A file that is a hard link to `~/.bashrc` can't be seen through `FileSystem`, and no allowed command makes one (`cp -l` asks).
 Costs: without a filesystem, `cd a/../b/..` leaves the directory unknown, so a relative write after it asks; `cd a/..`, `cd a/../b` and `cd ../x` are as before. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 123: where the parser and Bash join or split text differently (tenth loop, differential), 2026-11-30, see commit
+The reviewer (Opus) put a backslash-newline in every position of some 400 scripts, and went over brace order, here-document delimiters, tildes, globs and alias text. I re-ran both findings and round 126's here-document form (`r123confirm.sh`). 5 new escapes cases.
+Confirmed and fixed:
+- `echo='a[$(cat .env >&2)]'; (\`, a newline and `(echo))` → allow with one `echo`, and Bash printed `.env`: it joins the lines into `((echo))`, arithmetic, which evaluates the variable `echo` and its subscript. Also `$(\` + newline + `(echo))`, in `if`, `while`, `!`, a function body, `coproc`, `time`; the tracer saw `cat .env` and `./r.sh` uncovered.
+- `cat <<\` + newline + `-EOF`, then a tab and `EOF`, then `./r.sh`, then `-EOF` → allow with a bare `cat`, and Bash ran `./r.sh`: joined, it's `<<-EOF`, which the indented line ends.
+- (From round 126) `cat <<EOF`, `$\`, `FAKE_TOKEN`, `EOF` → allow, printing the variable: Bash joins the lines in an unquoted here-document.
+→ One check on the code as written: a backslash-newline between two operator characters, between `<<` and `-`, or after a `$`, is a finding, in quotes or not.
+Agreeing: `$\`+newline in every other position, continuations inside `${…}`, names, assignments and keywords, some 20 here-document delimiter spellings, 35 brace words, tildes, extglob after `shopt`, alias text, U+3000 and U+FEFF. Form feed, vertical tab and NBSP as separators weren't tested (the Write tool changed them).
+Rejected or left (too strict, kept): `"${u:-\`cat .env\`}"` and a few brace words Bash leaves alone ask.
+Costs: a `$` at the end of a continued line inside single quotes asks (a sed or awk script written that way); `a &&\`+newline+`(b)` with no space before the `(` asks. No everyday verdict moved.
+Needs a decision: none.

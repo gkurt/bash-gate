@@ -1249,6 +1249,7 @@ class Walker {
   script(script: ParsedScript, state: State, ctx: Context, first?: Aliases, whole = false): void {
     for (const error of script.errors ?? []) this.finding(ctx, 'parse-error', `Parse error: ${error.message}`, [error.pos, error.pos]);
     this.carriageReturn(ctx.source, ctx);
+    this.joinedOperator(ctx.source, ctx);
     // Bash keeps a backslash that ends the code, or drops it after a quoted string over several lines.
     if (!first && /(?<!\\)(?:\\\\)*\\$/.test(ctx.source)) {
       const end = ctx.source.length;
@@ -5363,6 +5364,7 @@ class Walker {
     };
     for (const error of script.errors ?? []) this.finding(inner, 'parse-error', `Parse error: ${error.message}`, call.span);
     this.carriageReturn(source, inner);
+    this.joinedOperator(source, inner);
     this.substitutions(script.commands, state, inner);
     // A prompt string (`PS4` under `set -x`, `${x@P}`) shows the variables it expands.
     this.secretsIn(script.commands, state, inner, { pos: call.span[0], end: call.span[1] });
@@ -5375,6 +5377,18 @@ class Walker {
   carriageReturn(code: string, ctx: Context): void {
     const at = code.indexOf('\r');
     if (at !== -1) this.finding(ctx, 'parse-error', 'A carriage return in code: Git Bash drops it, Bash on Linux keeps it', [at, at + 1]);
+  }
+
+  /**
+   * Bash takes a backslash and newline out before it reads an operator, and the parser after: `(\`, a newline and `(`
+   * is `((` to Bash, `<<\`, a newline and `-EOF` is `<<-EOF`, and `$\`, a newline and a name is that variable, in a
+   * here-document too.
+   */
+  joinedOperator(code: string, ctx: Context): void {
+    const split = /[()<>&|;]\\\n(?:\\\n)*[()<>&|;]|<<\\\n(?:\\\n)*-|\$\\\n/.exec(code);
+    if (!split) return;
+    const where: [number, number] = [split.index, split.index + split[0].length];
+    this.finding(ctx, 'parse-error', 'A line continuation inside an operator or after a `$`, which Bash joins first', where);
   }
 
   /**
