@@ -481,10 +481,12 @@ bun run checks   # tsc, then bun test
 - **Program specs are intentionally conservative.** The listed `sed`, `awk`, `tar`, `rsync`, `vim`, `zip`, `ssh`,
   output-file and command-wrapper forms are flagged or followed where their arguments identify code or paths. Some
   language-specific snippets are effect findings rather than fully interpreted programs, and other programs remain
-  unspecified. A `sed` script is followed only in the forms every sed reads alike: text for `a`, `i` and `c`, a
-  delimiter inside a bracket expression, or an option the spec doesn't know make it `exec:arbitrary`. An `awk` program
-  is searched as text for what it needs to run a command or write a file (`system`, `|`, `getline`, `@`, a `>` after
-  a `print`), strings included, so `awk '/a|b/'` asks. `less` and `more` are not on the recommended read allowlist because their command modes can run code.
+  unspecified. A `sed` script is followed only in the forms every sed reads alike: text for `a`, `i` or `c` that
+  ends a line in two backslashes, a file name or label seds end differently, or an option the spec doesn't know make it
+  `exec:arbitrary`. An `awk` program is searched as text for what it needs to run a command or write a file (`system`,
+  `|`, `getline`, `@`, a `>` in a `print` statement outside parentheses), without its strings and regular expressions
+  where every awk ends them alike, and with them where they may not (a `/` after `)`, `++` or `--`, or in a bracket
+  expression), so `awk '/a|b/'` is allowed and `awk 'BEGIN { if (x) /a|b/ }'` asks. `less` and `more` are not on the recommended read allowlist because their command modes can run code.
 - **Project code depends on the integration.** With `fs`, git's config and hooks are read from the repository git
   takes: the one `--git-dir` or `--bare` names, else the first from the working directory up, in a `.git` or in a
   directory that has what a `.git` has. Without `fs`, package scripts, Git hooks and config cannot be followed; commands

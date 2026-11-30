@@ -2142,3 +2142,10 @@ Needs a decision, new this loop:
 - Round 144: a write under the directory `core.hooksPath` names (`.githooks`, husky's) is allow, and git runs it next. Recommended: a finding, as for `.git/hooks`. Read `config.worktree` only with the extension set. Recommended: do it.
 - Round 145: `~/.lesskey` with `LESSOPEN` under git's pager. Recommended: leave, and say so in THREAT_MODEL.
 Still open from before: round 87; rounds 93, 100 and 121; round 99; rounds 114 and 127; round 118; round 122; round 128; round 130; and the eleventh loop's (131, 132, 133, 134, 135, 138).
+
+## Decided: round 139's awk and sed asks, 2026-12-01, see commit
+The user chose to fix them. 19 escapes cases; one existing case moved from ask to allow (`sed -e '1i\' -e 'e touch y'`: the second piece is the text, which sed 4.9 inserted and didn't run).
+- awk: the search for `system`, `|`, `getline`, `@`, `ENVIRON` and the rest leaves out strings and regular expressions (`awkCode`). A `/` starts a regular expression where an operand is expected (a line's start, after an operator, `(`, `,`, `{`, `;`, or `print`, `return`, `in` and the like) and divides after an operand. Where only the grammar tells (after `)`, `++`, `--`), where a `/` is in a bracket expression, or where a string or expression has no end on its line, the text is searched as written, as before. A `>` writes a file only in a `print` statement, outside parentheses (`awkRedirects`).
+- sed: a delimiter in a bracket expression no longer stops the reading: a sed that ends the expression there has an unclosed `[`, an error before it runs anything. The text of `a`, `i` and `c` runs to its line's end, and on while a line ends in one backslash; two are left unfollowed.
+Checked in sed 4.9 and gawk 5.2 in a sandbox: the allowed forms wrote no file and started nothing; `1i\`, `header\`, `e touch m` inserted all three lines; `1c\` with `s/x/y/w ../out2` as continued text wrote nothing; gawk reads `/` after `)` and after `print` as an expression's start.
+Still asks: `sed -n 1p *.md` (a file named `-i.md` would be an option); a `print > "file"` of any name.
