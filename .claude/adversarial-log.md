@@ -1862,3 +1862,13 @@ Costs: none found on ordinary commands; `cat /dev/fd/3/notes.txt 3< docs` is all
 Needs a decision:
 - Whether a whole-word process substitution is a secret read: `diff <(sort a) <(sort b)` asks today, as its name is only known at run time. Its name is `/dev/fd/N`, a pipe, and what it runs is judged on its own. My recommendation: allow it when the substitution is the whole word, and keep asking when anything follows it (`<(:)/../environ`).
 - Whether `/proc/<pid>/cmdline` of other processes is a secret read. My recommendation: yes, with `environ`, as arguments carry tokens.
+
+## Round 129: every other way a variable Bash consults is assigned (tenth loop, differential), 2026-11-30, see commit
+The reviewer (Opus) generated about 150 assignment forms onto 28 names (`read`, `printf -v`, `getopts`, `mapfile`, `for`, `select`, `coproc`, `wait -p`, `let`, arithmetic, `${N:=}`, `{N}>`, declare's forms, `set -k`, POSIX mode, traps, namerefs of every kind): this is the batch round 124 lost to the safeguards. I re-ran the reads on fake files (`r129confirm.sh`). 5 new escapes cases, three of which fail on 40b6d8e.
+Confirmed and fixed:
+- `cd ~/.kube; cat ~+/config` and `cd ~/.kube; grep -r FAKE ~+` → allow, printing the kubeconfig: after a `cd` followed by `;` the directory is unknown, and `~+` was taken as placed. (`./config` and `.kube/./config` there were round 128's folding, fixed in 40b6d8e.) → `~+` is a directory only known at run time when the working directory is.
+- Looking at the same shape I found `cd ~/.ssh; cat mykey`, `cd ~/.azure; cat msal_token_cache.json` and `cd ~/.config/gcloud; cat legacy.db` allowed too: files that are a secret's by their directory alone, which no name's end shows. → The directories a `cd` named are remembered (16 at most), and a relative name or `~+` is checked in each when the working directory is no longer known.
+Agreeing: every assignment form onto every sensitive name asks; integers through each path; case attributes; PS4's code walked at each way of setting it and of turning tracing on; the directory stack; POSIX-mode persistence; aliases through `BASH_ALIASES`.
+Rejected or left: `export -n PATH` leaves children without one, and glibc's default has no `.` (the reviewer's stubs weren't found). `declare -u PS4; PS4='$(echo hi)'` runs `ECHO HI`, as in round 124. Names the `sensitive` list lacks (`LOCPATH`, `XDG_CONFIG_DIRS`, `AWKLIBPATH`, `JAVA_TOOL_OPTIONS`, `GEM_PATH`, `GOFLAGS`, `DOCKER_CONFIG`, `AWS_CONFIG_FILE`): every program that reads them asks today.
+Costs: `x=1; declare -n r=x; r=2; ls` asks with four reasons, though r's target is known (seen, not from this round). No everyday verdict moved.
+Needs a decision: none.

@@ -121,6 +121,8 @@ interface State {
    * is if it succeeded. `&&`, `||`, `!` and `if` read the status; any other next command makes it either.
    */
   failedCwd: { cwd: string | undefined } | undefined;
+  /** Directories a `cd` named: where the shell may be once `cwd` is no longer known (`cd ~/.ssh; cat mykey`). */
+  entered: Set<string>;
   /**
    * Code that may run between any two commands from now on (a trap action, a prompt string), by where it's set (a
    * signal, a variable). Each slot may hold several: what was set on different ways through the script.
@@ -292,6 +294,8 @@ interface Call {
   open: boolean;
   cwd: string | undefined;
   home: string | undefined;
+  /** With `cwd` unknown, the directories a `cd` named before: it may be in any of them. */
+  entered?: string[];
   /**
    * Its words, redirections or here-documents expand a variable that may hold a secret (`$GITHUB_TOKEN`): `traced`
    * when `set -x` may be on, which shows it even to a test.
@@ -775,6 +779,7 @@ export function analyze(source: string, environment: Environment = {}): Analysis
       cases: new Map(),
       cwd: given,
       failedCwd: undefined,
+      entered: new Set(),
       later: new Map(),
     };
     const context: Context = {
@@ -1657,6 +1662,7 @@ class Walker {
       sorted(state.cases).map(([name, how]) => [name, how ?? null]),
       state.cwd ?? null,
       state.failedCwd ? [state.failedCwd.cwd ?? null] : null,
+      [...state.entered].sort(),
       sorted(state.later).map(([slot, code]) => [slot, code.map((later) => later.key).sort()]),
     ]);
   }
@@ -1683,6 +1689,7 @@ class Walker {
       open: false,
       cwd: state.cwd,
       home: homeOf(state),
+      ...(state.cwd === undefined && state.entered.size > 0 ? { entered: [...state.entered] } : {}),
     };
   }
 
@@ -2190,6 +2197,7 @@ class Walker {
       open: false,
       cwd: state.cwd,
       home: homeOf(state),
+      ...(state.cwd === undefined && state.entered.size > 0 ? { entered: [...state.entered] } : {}),
       ...(substituted || this.expandsSecret([command], state) || this.assignsSecretInteger(assignments, argv, state)
         ? { secrets: option(state, 'xtrace') === false ? true : 'traced' }
         : {}),
@@ -2980,6 +2988,7 @@ class Walker {
         state.cwd = physical === undefined && real !== logical ? undefined : real;
         // Logically, a `..` path that isn't there is tried again as the kernel reads it: up from where a symlink leads.
         const given = arg?.kind === 'static' ? arg.value : undefined;
+        if (logical !== undefined && state.entered.size < 16) state.entered.add(logical);
         // Bash looks before each `..` too: with `lnk/../deep/..`, a `deep` that isn't beside the link sends it the
         // kernel's way, though the folded path is there.
         if (physical === false && given?.split('/').includes('..') && logical?.startsWith('/')) {
@@ -5578,10 +5587,18 @@ class Walker {
       // And so may the directory a descriptor is open on, or a process is in: `cat /dev/fd/3/credentials 3< ~/.aws`,
       // `cd ~/.aws; cat /proc/self/cwd/credentials`.
       const rest =
-        tildeRest(arg.value) ??
+        tildeRest(arg.value, call.cwd) ??
         descriptorRest(arg.value) ??
         (call.cwd === undefined && !/^[/~]/.test(arg.value) ? `/${arg.value}` : undefined);
       if (rest !== undefined && secretSuffix(foldedRest(rest))) return true;
+      // A relative name where the directory is one of those a `cd` named, which may have failed: `cd ~/.ssh; cat mykey`.
+      const relative = /^~\+(\/|$)/.test(arg.value) ? `.${arg.value.slice(2)}` : /^[/~]/.test(arg.value) ? undefined : arg.value;
+      if (call.cwd === undefined && relative !== undefined) {
+        for (const dir of call.entered ?? []) {
+          const there = resolvePath(dir, relative, call.home) ?? `${dir}/${relative}`;
+          if (secretFile(there, short) || (relative === '.' && secretDirectory(there))) return true;
+        }
+      }
       const real = resolved && realpaths?.[resolved];
       // Where it really is may be anywhere (a symlink a checkout brought in): any file, a secret among them.
       if (resolved !== undefined && unsure?.has(resolved)) return true;
@@ -6504,6 +6521,7 @@ function equal(a: State, b: State): boolean {
     a.cwd === b.cwd &&
     !a.failedCwd === !b.failedCwd &&
     a.failedCwd?.cwd === b.failedCwd?.cwd &&
+    sameSet(a.entered, b.entered) &&
     sameMap(a.later, b.later, (x, y) => sameSet(new Set(x.map((later) => later.key)), new Set(y.map((later) => later.key))))
   );
 }
@@ -6747,6 +6765,7 @@ function clone(state: State): State {
     cases: new Map(state.cases),
     cwd: state.cwd,
     failedCwd: state.failedCwd && { ...state.failedCwd },
+    entered: new Set(state.entered),
     later: new Map([...state.later].map(([slot, code]) => [slot, [...code]])),
   };
 }
@@ -6910,6 +6929,7 @@ function freshState(cwd: string | undefined): State {
     cases: new Map(),
     cwd,
     failedCwd: undefined,
+    entered: new Set(),
     later: new Map(),
   };
 }
@@ -7009,6 +7029,7 @@ function join(state: State, other: State): void {
     const [mine, theirs] = [(state.failedCwd ?? state).cwd, (other.failedCwd ?? other).cwd];
     state.failedCwd = { cwd: mine === theirs ? mine : undefined };
   }
+  for (const dir of other.entered) state.entered.add(dir);
   if (state.cwd !== other.cwd) state.cwd = undefined;
   // Code set in a slot on either way may be what runs there.
   for (const [slot, code] of other.later) {
@@ -7106,9 +7127,10 @@ function foldedRest(rest: string): string {
   return `/${parts.join('/')}${parts.length > 0 && rest.endsWith('/') ? '/' : ''}`;
 }
 
-function tildeRest(path: string): string | undefined {
+/** What follows a tilde's directory that isn't placed: `~+` is the working directory, placed when that's known. */
+function tildeRest(path: string, cwd: string | undefined): string | undefined {
   const tilde = /^~([^/]+)(.*)$/s.exec(path);
-  return tilde && tilde[1] !== '+' ? tilde[2] : undefined;
+  return tilde && (tilde[1] !== '+' || cwd === undefined) ? tilde[2] : undefined;
 }
 
 /**
@@ -7185,7 +7207,7 @@ function globSecret(
 ): boolean {
   const patterns = arg.pattern === undefined ? [arg.text] : [arg.pattern, ...arg.pattern.split(/[ \t\n]+/)];
   // A directory a tilde names that isn't placed (`~-`, `~1`) may be any: what follows its last wildcard is all that's known.
-  const unplaced = patterns.map(tildeRest).find((rest) => rest !== undefined);
+  const unplaced = patterns.map((pattern) => tildeRest(pattern, cwd)).find((rest) => rest !== undefined);
   if (unplaced !== undefined && secretSuffix(unplaced.replace(/^.*[*?[\]]/s, ''))) return true;
   // Of what comes after the part only known at run time, what follows its last wildcard is all that is certain.
   if (arg.pattern === undefined && secretSuffix((knownEnd(arg.text) ?? '').replace(/^.*[*?[\]]/s, ''))) return true;
