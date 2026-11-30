@@ -2107,3 +2107,10 @@ Costs: a `snapshot` without an answer for `HEAD` in the directories a command wr
 Needs a decision:
 - `core.hooksPath=.githooks`: `echo … > .githooks/post-index-change` is allow, as a write to project code, and the next `git status` runs it. husky's hooks are the same. My recommendation: a finding for a write under the directory `core.hooksPath` names, as for `.git/hooks`.
 - Read `config.worktree` only with the extension set in the config itself. My recommendation: do it.
+
+## Round 146: code that runs later than it's written, against Bash 5.2 (twelfth loop), 2026-12-01, see commit
+The reviewer (Opus) ran seventeen case files, five Bash checks and two traced scripts. 6 new escapes cases, 1 script in `test/scripts.ts`.
+Confirmed and fixed:
+- `c=ls; c=rm x=$($c -f victim)` → allow, reporting `ls -f victim`; the tracer saw `rm` (`covered=false`). Bash makes each assignment before it expands the next; `simple()` walked the whole command's substitutions with the state from before. Also `f=notes.txt; f=.env x=$(cat $f); echo "$x"` (printed the fake `.env`), `d=.; d=.. x=$(touch $d/m1)` (wrote in the parent), backquotes, `<(…)`, an array's list, `${y:=$(…)}`, before a command (`c=rm x=$(…) true`), in a function, and in the here-string or here-document of a command that only assigns. → The substitutions of each assignment after the first are walked again once the earlier ones are made, and the redirections' of an assignment-only command after all of them.
+Agreeing: every `trap` asks (no rule allows it); PS4 walked between commands and after each assignment, with loop variables, `$_`, `FUNCNAME`, positional parameters; aliases bound when a function is defined; functions walked when called, with the callee's definition then; exported functions; `command_not_found_handle`; `lastpipe` in eight forms; nothing cut after `return`, `exit` or `break`.
+Costs: what such a substitution would run with the old values is reported as well. Seen: `kill $$` asks as a secret read; `cat *` asks without `dotglob`.

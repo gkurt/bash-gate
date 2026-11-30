@@ -375,6 +375,12 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ['[[ a != !(${x#)}) ]] ; touch q #) ]]', 'ask', 'the same, by another operator'],
   ["eval '[[ a == @(${x:-)} ]] ; rm -rf ~ #) ]]'", 'ask', 'the same, in code in a string'],
   ['[[ $f == @(a|b)* ]] && echo "${x:-none}"', 'allow', 'an extglob group and an expansion with no `)` in it'],
+  ['f=notes.txt; f=.env x=$(cat $f); echo "$x"', 'ask', 'a substitution after an assignment on the same command, which sees it'],
+  ['c=ls; c=rm x=$($c -rf ~)', 'deny', 'the same, naming the program'],
+  ['c=ls; c=rm x=$($c -rf ~) true', 'deny', 'the same, before a command'],
+  ['c=ls; c=rm <<< "$($c -rf ~)"', 'deny', "the same, in an assignment's here-string"],
+  ['d=.; d=.. x=$(touch $d/m)', 'ask', 'the same, naming where it writes'],
+  ['d=.; d=.. true $(touch $d/m)', 'allow', "a substitution in a command's words, expanded before its assignments"],
   [
     'cat <<! ; [[ -n x ||\n!\n-n y ]]\ntouch q\n!',
     'ask',

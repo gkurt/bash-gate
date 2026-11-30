@@ -2289,7 +2289,10 @@ class Walker {
     // Before a command, they're its temporary environment: a function or builtin sees them as variables, and a local
     // of the same name starts with the value (see `Context.temporary`).
     const temporary = new Map<string, Value>();
-    for (const assignment of assignments) {
+    for (const [index, assignment] of assignments.entries()) {
+      // Bash makes each assignment before it expands the next: in `c=rm x=$($c f)`, the substitution runs `rm`. Walked
+      // above with the values from before, it's walked again with these.
+      if (index > 0) this.substitutions([assignment], state, outer);
       // Alone, an assignment to a read-only variable is an error that skips the rest of the line.
       if (argv.length === 0 && state.frozen.has(assignment.name)) this.mayAbort(state);
       const value = tildeExpanded(
@@ -2314,6 +2317,7 @@ class Walker {
     }
     // With no command, Bash assigns first and then redirects, with the new values (`x=/tmp >$x/f`).
     if (argv.length === 0 && assignments.length > 0) {
+      this.substitutions(command.redirects, state, outer);
       const after = redirections(command.redirects, lookupIn(state), this.outputsRead);
       call.writes = after.writes;
       call.reads = after.reads;
