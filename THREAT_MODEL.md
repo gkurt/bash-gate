@@ -24,6 +24,8 @@ list directories, and `realpath` and `lstat` to resolve paths. Each is optional.
 nothing), and `undefined` when it doesn't know. They use `/`-separated paths; a loop of symlinks or a name too long
 (`ELOOP`, `ENAMETOOLONG`) is an unknown answer, and other errors propagate to the caller. An unknown answer from a
 method the filesystem has is an `unknown-file` finding where the verdict depends on it, so it can't lead to an allow;
+`realpath` must answer as the kernel does (in Node `realpathSync.native`: `realpathSync` folds the `..` of a link's
+target as text, and places a write through such a link in the wrong directory);
 a filesystem with no `realpath` shows no symlinks, and one with no `readdir` no listings, so what those would show
 isn't looked for, as without `fs`. Where a real path is unknown: then the file may be anywhere, which a write rule may match and a read may be of a
 secret (`secrets:read`), as after a checkout that may bring in a symlink; `check`

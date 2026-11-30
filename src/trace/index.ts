@@ -326,7 +326,8 @@ function systemBash(): string {
 /** Where `path` really is, or `undefined` when it isn't there. */
 function real(path: string): string | undefined {
   try {
-    return realpathSync(path);
+    // Node's own version folds the `..` of a link's target as text.
+    return realpathSync.native(path);
   } catch {
     return undefined;
   }

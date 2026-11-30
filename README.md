@@ -306,11 +306,15 @@ const fs: FileSystem = {
   readFile: readFileSync,
   readFileBuffer: readFileSync,
   readdir: readdirSync,
-  realpath: realpathSync,
+  realpath: realpathSync.native,
   lstat: lstatSync,
 };
 check('git commit -m wip', recommended, { cwd: process.cwd(), fs });
 ```
+
+In Node, pass `realpathSync.native` (or `fs.promises.realpath`), not `realpathSync`: Node's own version folds a `..`
+in a link's target before it follows the links before it, so `lk -> out/../real` with `out` a link out of the project
+comes back as a path inside it, and a write through `lk` is placed where it doesn't land.
 
 With `fs`, Git repository config (including `include.path`, `config.worktree` and `.git` pointer files), the Git hooks
 a command runs, SSH config files passed with `-F`, and the package.json scripts npm, pnpm and bun run (with their `pre` and `post`

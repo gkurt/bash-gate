@@ -2046,3 +2046,11 @@ Needs a decision, new this loop:
 - Round 135: a `cd` by a run-time word leaves the shell anywhere, so a later relative read of a secret's name asks. Recommended: keep.
 - Round 138: `EACCES` and `EPERM` as unknown answers; `realpath` before a read, against FIFOs and links to devices; `checkAsync`'s default of 8 rounds (16), and a timeout. Recommended: the first three.
 Still open from before: round 87; rounds 93, 100 and 121; round 99; rounds 114 and 127; round 118; round 122; round 128 (whole-word process substitution, `/proc/<pid>/cmdline`); round 130 (`secrets:print` by other roads; `git rev-parse --git-dir` and `git checkout -`).
+
+## Round 142: where the writing commands write, with `fs` (twelfth loop), 2026-12-01, see commit
+The reviewer (Opus) built a project of links leading out (`out -> ../outside`, a link in a parent, dangling links, links the script makes) and compared the probe with GNU coreutils on fake files. I re-ran the Node claim on a fresh fixture.
+Confirmed and fixed:
+- Node's `realpathSync`, which the README passed as `fs.realpath`, folds a `..` in a link's target as text before following the links before it: with `lk -> out/../real` it answers `proj/real`, where the kernel (and `realpathSync.native`, Bun, `readlink -f`) goes to `proj/../real`. Under Node, `echo marker >> rc` (`rc -> out/../home/.bashrc`), `cp a lk/x`, `touch lk/new`, `cd docs/h && echo marker >> .bashrc`, a write to `.git/hooks` by such a link and `cat` of one to a key were all allow, and landed outside. → The README and THREAT_MODEL say to pass `realpathSync.native` or `fs.promises.realpath`; the tracer uses it. No code of the analysis can tell: it has no `readlink`.
+Agreeing (Bun): every write through a link that's there, by redirections, `touch`, `tee`, `truncate`, `mkdir`, `cp` and `mv` in all their options, `dd`, `sort -o`; links the script makes itself, by `ln`, `cp -s/-l/-a`, `mv` of a relative link, in substitutions, traps and functions, and after git commands that rewrite the tree.
+Costs: `mv a notes` and `cp --remove-destination a notes` replace the link and ask as a write through it; `touch -h`; `ln` is allowed by no rule.
+Not modelled: a hard link already there to a file outside (the interface has no link count). Not reached: a `.git` file pointing at a directory in the project, whose hooks no `.git` glob matches.
