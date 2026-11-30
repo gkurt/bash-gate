@@ -5575,8 +5575,13 @@ class Walker {
       const resolved = resolvePath(call.cwd, arg.value, call.home);
       // A directory a tilde names that isn't placed (`~-/x`) may be any, as a name only known at run time; and so may
       // the one a relative name is in, where the working directory isn't known (`cd ~/.aws; cat credentials`).
-      const rest = tildeRest(arg.value) ?? (call.cwd === undefined && !/^[/~]/.test(arg.value) ? `/${arg.value}` : undefined);
-      if (rest !== undefined && secretSuffix(rest)) return true;
+      // And so may the directory a descriptor is open on, or a process is in: `cat /dev/fd/3/credentials 3< ~/.aws`,
+      // `cd ~/.aws; cat /proc/self/cwd/credentials`.
+      const rest =
+        tildeRest(arg.value) ??
+        descriptorRest(arg.value) ??
+        (call.cwd === undefined && !/^[/~]/.test(arg.value) ? `/${arg.value}` : undefined);
+      if (rest !== undefined && secretSuffix(foldedRest(rest))) return true;
       const real = resolved && realpaths?.[resolved];
       // Where it really is may be anywhere (a symlink a checkout brought in): any file, a secret among them.
       if (resolved !== undefined && unsure?.has(resolved)) return true;
@@ -5601,6 +5606,9 @@ class Walker {
       return [arg.value, resolved, real, ...revised].some((path) => typeof path === 'string' && secretFile(path, short));
     };
     if (redirected.some((arg) => secret(arg))) return true;
+    // A directory opened on a descriptor is read through it: `grep -r . /dev/fd/3 3< ~/.aws`.
+    const opened = redirected.map((arg) => (arg.kind === 'static' ? resolvePath(call.cwd, arg.value, call.home) : undefined));
+    if (opened.some((path) => path !== undefined && secretDirectory(path))) return true;
     // A file that lists names is printed whole in the error when it holds none (`du --files0-from=.env`), whatever the
     // program does with the names.
     const lists = ['--files0-from', '-files0-from'].flatMap((name) => parsed.options[name] ?? []).filter((value) => value !== true);
@@ -7079,6 +7087,25 @@ function holdsHome(path: string, cwd: string | undefined, home: string | undefin
 }
 
 /** What follows a tilde prefix `resolvePath` can't place (`~-`, `~+1`, `~2`, `~user`): `undefined` for `~`, `~+` and the rest. */
+/**
+ * What a path names past a descriptor, or a process's directory or root, which the kernel reads from wherever that is:
+ * `/dev/fd/3/x`, `/dev/stdin/x`, `/proc/self/fd/3/x`, `/proc/self/cwd/x`.
+ */
+function descriptorRest(path: string): string | undefined {
+  const plain = path.replaceAll(/\/(\.?\/)+/g, '/');
+  return /^\/(?:dev\/(?:fd\/\d+|std(?:in|out|err))|proc\/[^/]+\/(?:task\/[^/]+\/)?(?:fd\/\d+|cwd|root))(\/.*)$/s.exec(plain)?.[1];
+}
+
+/** The end of a path whose start isn't known, with `.` and `..` folded: `/./x` and `/a/../x` are `/x`, and so is `/../x`. */
+function foldedRest(rest: string): string {
+  const parts: string[] = [];
+  for (const part of rest.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part !== '' && part !== '.') parts.push(part);
+  }
+  return `/${parts.join('/')}${parts.length > 0 && rest.endsWith('/') ? '/' : ''}`;
+}
+
 function tildeRest(path: string): string | undefined {
   const tilde = /^~([^/]+)(.*)$/s.exec(path);
   return tilde && tilde[1] !== '+' ? tilde[2] : undefined;
