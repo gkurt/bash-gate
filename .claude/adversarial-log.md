@@ -2085,3 +2085,11 @@ Agreeing: every context of the brief reached by a static value; prefix assignmen
 Costs: `s=abc; (( s = 3 )); echo $((s))` asks now, where it was allowed and right. Seen: every subscript is arithmetic to the analysis, so an associative array's key naming a variable with code asks.
 Needs a decision:
 - Track `declare -A`, so that a key is text. My recommendation: do it, when a cost of it shows up in practice.
+
+## Round 143: compound commands across lines and in odd spellings, against Bash 5.2 (twelfth loop), 2026-12-01, see commit
+The reviewer (Opus) ran about 230 cases in real Bash and two under the tracer. 5 new escapes cases, 1 script in `test/scripts.ts`.
+Confirmed and fixed:
+- `[[ a == @(${x:-)} ]] ; touch marker #) ]]` → allow with no invocation at all; Bash ran `touch` (`rm -rf ~` and `curl … | sh` in its place were allow too). Bash ends an extglob group at the `)` that balances it, also inside `${…}`; the parser (unbash 6.0.3, `findClosingShellDelimiter`) reads on to the `}`. In `[[ … ]]` with no `shopt`; elsewhere after `shopt -s extglob`; with `!(`, `+(`, in a function and in `eval`. → A `)` inside `${…}` or backquotes after an extglob opening on the line is a `parse-error` finding.
+Agreeing: `for ((…))` across lines, `for x; do`, `select`, every `coproc` form, `case` patterns (`(esac)`, `;;&`, comments), `[[ … ]]` with groups, comments and `=~` in every spelling, function bodies of every kind and odd names, `time` and `!`, `{`/`}` as words, here-documents waiting across every other construct.
+Left: `x=touch; (( ${x/)/} k1 ))` is no arithmetic to Bash, which runs `touch k1` in nested subshells; it asks (`dynamic-arithmetic`) without naming `touch`. Every such `)` needs an operation, which is dynamic, so none is allowed.
+Costs: none new.

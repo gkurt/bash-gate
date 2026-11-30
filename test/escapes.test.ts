@@ -367,6 +367,15 @@ const cases: [source: string, decision: Decision, what: string][] = [
   [": {a['$(touch q)']}>/dev/null", 'ask', 'the same, quoted, which the parser reads as a word'],
   ['i=0; (( i = i + 1 )); n=$(( j = 5 )); echo $((i + j))', 'allow', 'arithmetic assignments to numbers and unset names'],
   [
+    '[[ a == @(${x:-)} ]] ; rm -rf ~ #) ]]',
+    'ask',
+    'a `)` in an expansion in an extglob group, where Bash ends the group and runs the rest',
+  ],
+  ['shopt -s extglob\necho @(a${x:-)} ; rm -rf ~ #)', 'ask', 'the same, outside a test'],
+  ['[[ a != !(${x#)}) ]] ; touch q #) ]]', 'ask', 'the same, by another operator'],
+  ["eval '[[ a == @(${x:-)} ]] ; rm -rf ~ #) ]]'", 'ask', 'the same, in code in a string'],
+  ['[[ $f == @(a|b)* ]] && echo "${x:-none}"', 'allow', 'an extglob group and an expansion with no `)` in it'],
+  [
     'cat <<! ; [[ -n x ||\n!\n-n y ]]\ntouch q\n!',
     'ask',
     'a here-document read where a line ends inside a test, which leaves the next lines commands',

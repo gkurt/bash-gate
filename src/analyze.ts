@@ -5564,6 +5564,13 @@ class Walker {
       const at: [number, number] = [named.index, named.index + named[0].length];
       this.finding(ctx, 'parse-error', "A descriptor's variable with a subscript Bash expands, which the parser read as a word", at);
     }
+    // Bash ends an extglob group at the `)` that balances it, also one inside `${…}` or backquotes, where the parser
+    // reads on to the `}`: in `[[ a == @(${x:-)} ]] ; ls #) ]]` Bash runs `ls`, which the parser took into the pattern.
+    const group = /[?*+@!]\([^\n]*(?:\$\{[^}\n]*\)|`[^`\n]*\))/.exec(code);
+    if (group) {
+      const at: [number, number] = [group.index, group.index + group[0].length];
+      this.finding(ctx, 'parse-error', 'A `)` inside an expansion in an extglob group, where Bash ends the group', at);
+    }
     const split = /[()<>&|;]\\\n(?:\\\n)*[()<>&|;]|<<\\\n(?:\\\n)*-|\$\\\n|[\d}]\\\n(?:\\\n)*[<>]/.exec(code);
     if (!split) return;
     const where: [number, number] = [split.index, split.index + split[0].length];
