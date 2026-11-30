@@ -2124,3 +2124,21 @@ By design (project code is trusted): cargo's `.cargo/config.toml` (`rustc-wrappe
 Not run (not installed): npm, pnpm, bun, jq, gh, kubectl, helm, terraform. Not tried: a linked `.gitmodules` with `git fetch`, opened without `O_NOFOLLOW`.
 Needs a decision:
 - `~/.lesskey` with `LESSOPEN` ran a program when `git log` paged on a terminal, in a repository rooted at HOME after a checkout brought the file. The user's own configuration is never read for what it runs (as `core.pager` in `~/.gitconfig`). My recommendation: leave, and say so in THREAT_MODEL.
+
+## Run U: the generated tests and sweeps at nightly counts (twelfth loop), 2026-12-01, see 52a7165
+On 6fc5fce, the mutated scripts failed once (seed -195117393, path 245:1:1:1:1:1): `cat <<\`, a newline, `: ; a=(`, `:`, `)`, an empty line, `sort list`, `:` → `sort list` ran and wasn't predicted. Round 140's check read the text a line at a time, and Bash joins a continued line first. → `waitingBody`, and the checks for an extglob group and a descriptor's variable, read the code with continued lines joined; the script is in `test/scripts.ts`, and 2 escapes cases.
+On 52a7165: 3074 tests pass at `BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000 PROPERTY_RUNS=20000 METAMORPHIC_RUNS=20000`; aliases (30000), words (50000) and state (10000, seed 9680) with no mismatch. Run T's unexplained failure of the mutated scripts didn't come back in either run.
+
+## Summary: rounds 139–146 and run U (twelfth loop), 2026-12-01
+Commits: 9ecca5e (142), f79388f (139, log only), 68f3d1c (140), 9a8f1a5 and c0addb2 (141), 02adb8d (143), 7adf2cb (144), 94a9501 (146), 6fc5fce (145), 52a7165 (run U). Seven of eight rounds found something; no reviewer was stopped.
+- Fixed, allowed by `recommended`: a `)` inside `${…}` in an extglob group, after which Bash runs the rest of the line (143: `rm -rf ~` was allow with no command known); a here-document waiting where a line ends inside `[[ … ]]` or an array (140, run U); a substitution after an assignment on the same command (146); an arithmetic assignment Bash doesn't make, or makes to one element, and a subscript in `{a[p]}>f` (141); writes into a git directory not named `.git`, a file the config includes, or a linked hooks directory, and a token read from such a directory's config (144); `git help` printing a file through groff's macro files in HOME (145).
+- Fixed in the documentation and the tracer: Node's `realpathSync` misplaces a link whose target has `..` after a link; pass `realpathSync.native` (142).
+- Nothing found: find, xargs, sed and awk against their programs (139).
+- No line in `test/everyday.test.ts` moved. Costs taken: `s=abc; (( s = 3 )); echo $((s))` asks (141); a `snapshot` needs an answer for `HEAD` in the directories a command writes in (144); a substitution after an assignment is reported with both values (146).
+Needs a decision, new this loop:
+- Round 139: awk's `|`, `@` and `>` in strings, regexes and comparisons ask (`awk '/foo|bar/' f`); sed's `s/[^/]*$//` and `1i header` ask. Recommended: read them, as each is an everyday command.
+- Round 140: `read -r -d '' s <<'EOF'` asks as a secret read. Recommended: find why and allow.
+- Round 141: track `declare -A`, so that a key is text. Recommended: when a cost shows up.
+- Round 144: a write under the directory `core.hooksPath` names (`.githooks`, husky's) is allow, and git runs it next. Recommended: a finding, as for `.git/hooks`. Read `config.worktree` only with the extension set. Recommended: do it.
+- Round 145: `~/.lesskey` with `LESSOPEN` under git's pager. Recommended: leave, and say so in THREAT_MODEL.
+Still open from before: round 87; rounds 93, 100 and 121; round 99; rounds 114 and 127; round 118; round 122; round 128; round 130; and the eleventh loop's (131, 132, 133, 134, 135, 138).
