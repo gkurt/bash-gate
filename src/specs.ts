@@ -1449,7 +1449,10 @@ const git: CommandSpec = {
           .replace(/\.(git|bundle)$/, '')
           .split(/[/:]/)
           .pop();
-        parsed.writes.push(name ? { kind: 'static', value: name } : dynamicArg('…', 'placeholder', false, ''));
+        // git takes blanks and control characters out of the name, and `--bare` adds `.git` to it.
+        const bare = parsed.options['--bare'] || parsed.options['--mirror'] ? '.git' : '';
+        const plain = name !== undefined && name !== '' && !/[\s\p{Cc}]/u.test(name);
+        parsed.writes.push(plain ? { kind: 'static', value: name + bare } : dynamicArg('…', 'placeholder', false, ''));
       },
     },
     checkout: {
@@ -4861,9 +4864,12 @@ function placeCopies(parsed: Parsed, all: boolean): void {
   }
 }
 
-/** The name a URL's last part gives the file it's saved as: empty for none, `undefined` when it's only known at run time. */
-function urlName(url: Arg): string | undefined {
-  if (url.kind !== 'static') return undefined;
+/**
+ * The name a URL's last part gives the file it's saved as: empty for none, `undefined` when it's only known at run time,
+ * or is one of several: curl reads `{a,b}` and `[1-3]` in a URL as a list (`globs`), and wget keeps a query in the name.
+ */
+function urlName(url: Arg, globs: boolean): string | undefined {
+  if (url.kind !== 'static' || (globs ? /[{}[\]]/ : /\?/).test(url.value)) return undefined;
   const path = url.value.replace(/[?#].*$/, '').replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '');
   return path.split('/').pop() ?? '';
 }
@@ -6567,8 +6573,11 @@ const programs: Record<string, CommandSpec> = {
       parsed.reads.push(...parsed.positionals.slice(coded ? 0 : 1));
       // gawk's `inplace` extension rewrites each input file, keeping a backup under a suffix when it's given one.
       if (
-        (parsed.options['--include'] ?? []).some(
-          (value) => value === true || value.kind === 'dynamic' || /(^|\/)inplace(\.awk)?$/.test(value.value),
+        // By `-i`, as a program file found on AWKPATH (`-f inplace.awk`), or the extension loaded for a program that calls it.
+        ['--include', '--file', '--load'].some((name) =>
+          (parsed.options[name] ?? []).some(
+            (value) => value === true || value.kind === 'dynamic' || /(^|\/)inplace(\.awk|\.so)?$/.test(value.value),
+          ),
         )
       ) {
         parsed.effects.add('fs:write');
@@ -6863,8 +6872,8 @@ const programs: Record<string, CommandSpec> = {
       if (parsed.options['--remote-name']) {
         const into = parsed.options['--output-dir']?.at(-1);
         const dir = into === undefined ? '' : into !== true && into.kind === 'static' ? `${into.value.replace(/\/+$/, '')}/` : undefined;
-        for (const url of parsed.positionals) {
-          const name = urlName(url);
+        for (const url of [...parsed.positionals, ...values('--url')]) {
+          const name = urlName(url, !parsed.options['--globoff']);
           parsed.writes.push(dir === undefined || !name ? anything : { kind: 'static', value: dir + name });
         }
       }
@@ -6937,10 +6946,12 @@ const programs: Record<string, CommandSpec> = {
       // With no `-O`, each URL is saved under its last part's name (`index.html` with none), here or in `-P` (with a
       // number after it when that's taken, which is another file).
       if (parsed.options['--output-document']) return;
+      // A list of URLs in a file, and the pages a recursive fetch finds, are saved under names of their own.
+      if (parsed.options['--input-file'] || parsed.options['--recursive']) parsed.writes.push(dynamicArg('…', 'placeholder', false, ''));
       const into = parsed.options['--directory-prefix']?.at(-1);
       const dir = into === undefined ? '' : into !== true && into.kind === 'static' ? `${into.value.replace(/\/+$/, '')}/` : undefined;
       for (const url of parsed.positionals) {
-        const name = urlName(url);
+        const name = urlName(url, false);
         parsed.writes.push(
           dir === undefined || name === undefined
             ? dynamicArg('…', 'placeholder', false, '')

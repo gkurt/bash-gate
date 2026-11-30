@@ -238,6 +238,17 @@ test.each<[string, Decision]>([
   ['cd ~ && wget https://example.com/.bashrc', 'deny'],
   ['curl -O https://example.com/a.txt', 'allow'],
   ['wget https://example.com/a.txt', 'allow'],
+  ["cd ~ && curl -O 'https://example.com/{a,.bashrc}'", 'ask'],
+  ["cd ~ && curl -O 'https://example.com/.bashr[c-c]'", 'ask'],
+  ['cd ~ && curl -O --url https://example.com/.bashrc', 'deny'],
+  ['cd ~ && wget -i urls.txt', 'ask'],
+  ['cd ~ && wget -r https://example.com/', 'ask'],
+  ["cd ~ && wget 'https://example.com/a?x=/.bashrc'", 'ask'],
+  ["cd ~ && git clone 'https://example.com/ .bashrc'", 'ask'],
+  ['cd ~ && git clone --bare https://example.com/x', 'allow'],
+  ['cd ~ && gawk -f inplace.awk -f p.awk .bashrc', 'deny'],
+  ['cd ~ && gawk --load=inplace 1 .bashrc', 'deny'],
+  ['cd ~ && o=$(cat opt); awk "$o" 1 .bashrc', 'ask'],
 ])('curl -O and wget write a file named as the URL ends: `%s` → %s', (source, expected) => {
   const policy: Policy = { default: 'allow', rules: [deny({ writes: ['~/.bashrc'] })] };
   expect(check(source, policy, { cwd: '/home/u/proj', env: { HOME: '/home/u' } }).decision).toBe(expected);

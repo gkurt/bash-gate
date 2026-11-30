@@ -302,6 +302,8 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ["echo='a[$(cat q >&2)]'; echo $(\\\n\\\n(echo))", 'ask', 'the same across two lines'],
   ['cat <<\\\n-EOF\n\tEOF\n./r.sh\n-EOF', 'ask', '<< and - joined across a line, which ends the here-document at the indented line'],
   ['cat <<EOF\n$\\\nGITHUB_TOKEN\nEOF', 'ask', 'a $ joined to a name across a line in a here-document'],
+  ['cat /dev/fd/3/environ 3< /proc/self', 'ask', "the environment through a descriptor opened on a process's directory"],
+  ['grep -a . /dev/fd/9/environ 9</proc/self/', 'ask', 'the same, by another reader'],
   ['echo a &&\\\n  echo b |\\\n  cat', 'allow', 'line continuations after operators'],
   ["declare -n PS4=y; y='$(cat q >&2)'; set -x; :", 'ask', 'a nameref named PS4, whose target Bash expands as the prompt'],
   ["f() { local -n PS4=y; set -x; :; }; y='$(cat q)'; f", 'ask', 'the same, local'],
@@ -2474,6 +2476,12 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     'cargo build',
     'ask',
     disk({ '/w/p/Cargo.toml': '[package]\nname = "p"\n', '/w/Cargo.toml': 'workspace.members = ["p"]\n' }),
+  ],
+  [
+    'the same, under a key with a letter escaped',
+    'cargo build',
+    'ask',
+    disk({ '/w/p/Cargo.toml': '[package]\nname = "p"\n', '/w/Cargo.toml': '["workspac\\u0065"]\nmembers = ["p"]\n' }),
   ],
   [
     'the same, as an inline table',

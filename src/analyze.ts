@@ -4919,7 +4919,9 @@ class Walker {
     // A manifest that names its workspace root (`package.workspace = "../x"`) takes it from there.
     const own = files.readFile(`${cwd === '/' ? '' : cwd}/Cargo.toml`);
     // However TOML spells the key: bare, quoted, or in an inline table (`package = { workspace = "../x" }`).
-    let found = typeof own === 'string' && /(^|[\s{,.])["']?workspace["']?\s*=\s*["']/m.test(own);
+    // A quoted key may spell a letter as an escape (`"workspac\u0065"`): with one anywhere, the key may be there.
+    const escaped = /\\[uUx]/;
+    let found = typeof own === 'string' && (escaped.test(own) || /(^|[\s{,.])["']?workspace["']?\s*=\s*["']/m.test(own));
     // Every one is asked for, so a filesystem that answers later learns of them all at once.
     // cargo looks up from where it really is: a start reached through a symlink has other directories above it.
     const real = files.physical(this.start);
@@ -4939,7 +4941,8 @@ class Walker {
       const manifest = `${base}/Cargo.toml`;
       const text = files.readFile(manifest);
       // A workspace's table, however TOML spells it: `[workspace]`, `["workspace"]`, `workspace.members = …`, `workspace = {…}`.
-      if (there(manifest) && (typeof text !== 'string' || /^\s*\[?\s*["']?workspace["']?\s*[\].=]/m.test(text))) found = true;
+      if (there(manifest) && (typeof text !== 'string' || escaped.test(text) || /^\s*\[?\s*["']?workspace["']?\s*[\].=]/m.test(text)))
+        found = true;
     }
     return found;
   }
@@ -5588,8 +5591,12 @@ class Walker {
       // `..` that leaves a link into `/proc` (`/dev/fd/../environ`, where `/dev/fd` is `/proc/self/fd`).
       // And from a directory under `/proc` or `/dev`, where a name there may be a link (`cd /proc/thread-self && cat
       // ../../environ`, which is `/proc/self/environ`).
+      // And under a name there that may be a descriptor opened on such a directory (`cat /dev/fd/3/environ 3< /proc/self`).
       const linked = call.cwd !== undefined && /^\/(proc|dev)(\/|$)/.test(call.cwd);
-      if (/(^|\/)environ$/.test(arg.value) && (resolved === undefined || resolved === '/dev/environ' || linked || followsLinks(arg.value)))
+      if (
+        /(^|\/)environ$/.test(arg.value) &&
+        (resolved === undefined || /^\/(proc|dev)\//.test(resolved) || linked || followsLinks(arg.value))
+      )
         return true;
       return [arg.value, resolved, real, ...revised].some((path) => typeof path === 'string' && secretFile(path, short));
     };

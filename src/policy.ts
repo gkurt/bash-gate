@@ -223,7 +223,8 @@ export function matchRule(rule: Rule, invocation: Invocation, start: Start = {})
     const writes = [root, specAt(root, invocation.subcommands)].some((spec) =>
       spec?.options?.some((option) => option.role === 'write' || option.effects?.includes('fs:write')),
     );
-    if (!writes && foldProgram(invocation.program) !== 'find') return tri;
+    // find's actions and awk's `-i inplace` write without an option that says so.
+    if (!writes && !/^(find|g?awk|mawk|nawk)$/.test(foldProgram(invocation.program))) return tri;
     // A word that may itself be the option with its value (`curl "-o$p"`, `sort "$o"`) may name any file.
     const words = invocation.argv.slice(1);
     if (words.some((arg) => arg.kind === 'dynamic' && (arg.prefix === '' || arg.prefix.startsWith('-')))) return 1;
