@@ -2028,3 +2028,21 @@ Needs a decision:
 - `EACCES` and `EPERM` still propagate (analyze.test.ts pins `EACCES`), so a committed `package.json -> /root/package.json` makes `npm test` throw. My recommendation: unknown answers too.
 - A committed `package.json -> /dev/stdin` or a FIFO blocks Node's `readFileSync`. My recommendation: ask `realpath` before reading where the filesystem has it, at the price of a call a file.
 - `checkAsync`'s default of 8 rounds against trees deeper than that. My recommendation: 16.
+
+## Run T: the generated tests and sweeps at nightly counts (eleventh loop), 2026-12-01
+On 1654868: 3031 tests pass at `BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000 PROPERTY_RUNS=20000 METAMORPHIC_RUNS=20000`; aliases (30000), words (50000) and state (10000, seed 4125) with no mismatch.
+Not explained: the suite at default counts, on round 138's working tree before its commit, failed "mutated scripts" in `test/bash.test.ts` once; I cut the output above the seed. Six runs at `MUTATION_RUNS=1500` and this run's 5000 didn't fail. A mismatch that rare is still there; the nightly job prints its seed when it meets it.
+
+## Summary: rounds 131–138 and run T (eleventh loop), 2026-12-01
+Commits: ba55c4e (132), 5754f11 (131), ac1adfe (133), 9350885 (134), 1278252 (135), 92b4b83 (137 and 136), 1654868 (138). Every round found something. Round 136's reviewer was stopped by safeguards after one finding and not retried.
+- Fixed, allowed by `recommended`: a descriptor joined to its redirection across a line, and a logical `cd` whose `..` steps over a link (131, 132); the hooks a rebase by the apply backend runs, and git config keys or linked files of git's that print a secret (133); `INPUTRC` (134); a pattern or a secret name under the directories a `cd` may have reached, three relative steps from an unknown place, more of git's own files checked for links (135); what `grep` and `rg` search by a pattern, a loop's word or their own default (137); a locale that isn't UTF-8, in which Bash reads other code than the parser (136); a filesystem's unknown real paths read as no link, and `ELOOP`/`ENAMETOOLONG` as a throw (138).
+- Documentation: what a missing `realpath` or `readdir` means, needs left beside an allow, and a host taking a throw as a refusal (138).
+- No line in `test/everyday.test.ts` moved.
+Needs a decision, new this loop:
+- Round 131: exempt `PUBLIC`, `MAX` and the like only next to the secret word; more names (`DIRECT_URL`, `CELERY_BROKER_URL`). Recommended: add.
+- Round 132: place a write after `cd X || exit` or under `set -e` at `X`, where it now may be anywhere. Recommended: do it.
+- Round 133: accept `core.worktree` in `.git/modules/<n>/config` when it names the submodule's own tree; a local-path remote as `fs:read`, not `network:read`. Recommended: both.
+- Round 134: `nohup`'s fallback to `~/nohup.out` (moves the pinned `nohup echo hi`); `ps aux` and `pgrep -a` as secret reads; the misreads of `nice -5`, `date --resolution` and `sha256sum -c`. Recommended: fix the misreads, leave the rest.
+- Round 135: a `cd` by a run-time word leaves the shell anywhere, so a later relative read of a secret's name asks. Recommended: keep.
+- Round 138: `EACCES` and `EPERM` as unknown answers; `realpath` before a read, against FIFOs and links to devices; `checkAsync`'s default of 8 rounds (16), and a timeout. Recommended: the first three.
+Still open from before: round 87; rounds 93, 100 and 121; round 99; rounds 114 and 127; round 118; round 122; round 128 (whole-word process substitution, `/proc/<pid>/cmdline`); round 130 (`secrets:print` by other roads; `git rev-parse --git-dir` and `git checkout -`).
