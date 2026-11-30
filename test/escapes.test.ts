@@ -357,6 +357,13 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ],
   ['awk {x}\\\n>/dev/null \'BEGIN{system("touch q")}\'', 'ask', 'the same, a named descriptor'],
   [
+    'cat <<! ; [[ -n x ||\n!\n-n y ]]\ntouch q\n!',
+    'ask',
+    'a here-document read where a line ends inside a test, which leaves the next lines commands',
+  ],
+  ['cat <<: ; a=(\n:\n)\n\ntouch q\n:', 'ask', 'the same, inside an array, after which Bash reads a second body to an empty line'],
+  ['cat <<E; [[ -n x ]] && a=(1 2)\nhi\nE', 'allow', 'a test and an array closed on the line the here-document opens'],
+  [
     'LC_ALL=zh_TW.BIG5\necho "両\\"; cat q; #"',
     'ask',
     'a locale whose characters may end in a backslash, which moves where Bash ends the string',

@@ -5548,10 +5548,41 @@ class Walker {
    * `awk 2\`, a newline and `>/dev/null 'BEGIN{…}'` runs the program.
    */
   joinedOperator(code: string, ctx: Context): void {
+    this.waitingBody(code, ctx);
     const split = /[()<>&|;]\\\n(?:\\\n)*[()<>&|;]|<<\\\n(?:\\\n)*-|\$\\\n|[\d}]\\\n(?:\\\n)*[<>]/.exec(code);
     if (!split) return;
     const where: [number, number] = [split.index, split.index + split[0].length];
     this.finding(ctx, 'parse-error', 'A line continuation inside an operator or after a `$`, which Bash joins first', where);
+  }
+
+  /**
+   * Bash reads a waiting here-document's body at the first line break, also one inside `[[ … ]]` or an array's list,
+   * where the parser reads it after the `]]` or the `)`: in `cat <<! ; [[ -n x ||`, the next line is the body's end to
+   * Bash and a word of the test to the parser, and they part on which later lines are commands. Counted by the line's
+   * text, so a quote or a `$` after the opening, which may hide its close, is taken as none.
+   */
+  waitingBody(code: string, ctx: Context): void {
+    let start = 0;
+    for (const line of code.split('\n').slice(0, -1)) {
+      const opened = /<<(?!<)/.exec(line);
+      const rest = opened ? line.slice(opened.index) : '';
+      const test = rest.indexOf('[[');
+      const list = rest.indexOf('=(');
+      const unsure = (from: number) => /["'\\$`]/.test(rest.slice(from));
+      const open =
+        (test !== -1 && (!rest.slice(test).includes(']]') || unsure(test))) ||
+        (list !== -1 && (rest.slice(list).split('(').length !== rest.slice(list).split(')').length || unsure(list)));
+      if (open) {
+        this.finding(
+          ctx,
+          'parse-error',
+          'A here-document waits for its body where a line ends inside `[[ … ]]` or an array, which Bash reads there',
+          [start + opened!.index, start + line.length],
+        );
+        return;
+      }
+      start += line.length + 1;
+    }
   }
 
   /**

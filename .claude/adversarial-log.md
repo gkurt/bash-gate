@@ -2061,3 +2061,14 @@ Agreeing: each of find's primaries that takes a word really takes the next one (
 Needs a decision (each turns asks into allows):
 - awk: a `|` in a regex or a string (`awk '/foo|bar/' f`, `FS="|"`), an `@` in a string, and a `>` comparison after a `print` in another rule ask. My recommendation: read strings and regexes in `scanAwk` before looking for the three.
 - sed: `s/[^/]*$//` (a delimiter in a bracket) and `1i header`, `/x/a after` ask without `-i`. My recommendation: follow both.
+
+## Round 140: here-documents and here-strings against Bash 5.2 (twelfth loop), 2026-12-01, see commit
+The reviewer (Opus) compared sixteen case files with traced runs. 3 new escapes cases, 2 scripts in `test/scripts.ts`.
+Confirmed and fixed:
+- `cat <<! ; [[ -n x ||`, then `!`, `-n y ]]`, `touch y56`, `!` → allow with only `cat` known; Bash read the body at the line break inside the test (empty), and ran `touch`. The parser reads the body after `]]`.
+- The same inside an array's list (`cat <<: ; a=(`, `a+=(`), where Bash then reads a second body with an empty delimiter up to the first empty line, and runs what follows it. → Both: a here-document opened on a line that ends inside `[[` or `=(` is a `parse-error` finding (`waitingBody`), counted by the line's text, with a quote or `$` after the opening taken as not closed.
+Agreeing: delimiters quoted in every way, with continuations, `$'…'` and NUL; several here-documents on a line; a line ending inside `$(`, backquotes, quotes, `$((`, `((`, `<(` and `${x:-` (read late by both); `{`, `case` and a function (a parse error); bodies' expansions and secrets; every shell and interpreter fed by one.
+Not tried by the reviewer: `for ((…` across a line, extglob lists, `select`, `coproc`.
+Needs a decision:
+- `read -r -d '' s <<'EOF'` asks as a secret read, a common idiom; `-d x` doesn't. My recommendation: find why and allow it.
+- `$'…'` in an unquoted body asks, where Bash takes it as text. My recommendation: leave.
