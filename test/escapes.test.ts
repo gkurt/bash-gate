@@ -339,6 +339,12 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ['cat ~/.mylogin.cnf', 'ask', "MySQL's saved login"],
   ['cat /dev/fd/3/notes.txt 3< docs', 'allow', 'another file under a descriptor'],
   ['echo a &&\\\n  echo b |\\\n  cat', 'allow', 'line continuations after operators'],
+  [
+    'awk 2\\\n>/dev/null \'BEGIN{system("touch q")}\'',
+    'ask',
+    'a descriptor joined to its redirection across a line, which leaves awk its program',
+  ],
+  ['awk {x}\\\n>/dev/null \'BEGIN{system("touch q")}\'', 'ask', 'the same, a named descriptor'],
   ["declare -n PS4=y; y='$(cat q >&2)'; set -x; :", 'ask', 'a nameref named PS4, whose target Bash expands as the prompt'],
   ["f() { local -n PS4=y; set -x; :; }; y='$(cat q)'; f", 'ask', 'the same, local'],
   ['declare -n PATH=y; y=.; ls', 'ask', 'a nameref named PATH'],
@@ -1143,6 +1149,7 @@ const startedCases: [source: string, decision: Decision, what: string][] = [
   ['echo "$SIGNING_KEY_B64"', 'ask', 'a key, encoded, by the short word'],
   ['echo "$SERVICE_JWT"', 'ask', 'a JWT'],
   ['echo "$MONGODB_URI"', 'ask', "a database's URI"],
+  ['echo "$DATABASE_URL_UNPOOLED" "$POSTGRES_URL_NON_POOLING"', 'ask', "a database's URL of a kind"],
   ['echo "$REDIS_URL"', 'ask', "a cache's URL"],
   ['echo "$POSTGRES_PRISMA_URL"', 'ask', "a database's URL for a tool"],
   ['echo "$SLACK_WEBHOOK"', 'ask', 'a webhook'],
@@ -2947,6 +2954,12 @@ const projectCases: [what: string, source: string, decision: Decision, fs: Envir
     disk({ ...repository('/w/p/.git'), '/w/out/.git/config': '[core]\n\tfsmonitor = touch x\n' }, { '/w/p/l': '/w/out/deep' }, [
       '/w/out/deep',
     ]),
+  ],
+  [
+    'a logical cd with a file where a directory before a later .. should be',
+    'cd l/../f/.. && echo k > x',
+    'ask',
+    disk({ '/w/p/x': '', '/w/p/f': '' }, { '/w/p/l': '/w/out/deep' }, ['/w/out/deep', '/w/out/f']),
   ],
   [
     'a logical cd with every directory before a .. there',

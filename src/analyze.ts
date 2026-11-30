@@ -3028,6 +3028,12 @@ class Walker {
           const there = [...before, logical].map((path) =>
             path === undefined || !this.files || this.changed(path, ctx, 'links') === true ? undefined : this.files.realpath(path),
           );
+          // Before a `..` Bash wants a directory: a file of that name sends it the kernel's way too.
+          before.forEach((path, at) => {
+            if (path === undefined || there[at] === null || there[at] === undefined) return;
+            const listed = this.files!.readDirectory(path);
+            if (typeof listed !== 'object' || listed === null) there[at] = listed;
+          });
           const missing = there.indexOf(null);
           const unknown = there.indexOf(undefined);
           if (missing !== -1 && (unknown === -1 || missing < unknown)) state.cwd = this.openedPath(from, given, homeOf(state));
@@ -5421,10 +5427,11 @@ class Walker {
   /**
    * Bash takes a backslash and newline out before it reads an operator, and the parser after: `(\`, a newline and `(`
    * is `((` to Bash, `<<\`, a newline and `-EOF` is `<<-EOF`, and `$\`, a newline and a name is that variable, in a
-   * here-document too.
+   * here-document too. A number or `{name}` joined to a redirection is its descriptor, and no word of the command:
+   * `awk 2\`, a newline and `>/dev/null 'BEGIN{…}'` runs the program.
    */
   joinedOperator(code: string, ctx: Context): void {
-    const split = /[()<>&|;]\\\n(?:\\\n)*[()<>&|;]|<<\\\n(?:\\\n)*-|\$\\\n/.exec(code);
+    const split = /[()<>&|;]\\\n(?:\\\n)*[()<>&|;]|<<\\\n(?:\\\n)*-|\$\\\n|[\d}]\\\n(?:\\\n)*[<>]/.exec(code);
     if (!split) return;
     const where: [number, number] = [split.index, split.index + split[0].length];
     this.finding(ctx, 'parse-error', 'A line continuation inside an operator or after a `$`, which Bash joins first', where);

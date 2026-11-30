@@ -292,7 +292,7 @@ function globPart(glob: string, dots: boolean): RegExp {
  */
 /** A database's or a queue's address, which carries its password: `DATABASE_URL`, `MONGODB_URI`, `REDIS_URL`. */
 const databaseUrl =
-  /(^|_)(DATABASE|DB|MONGO(DB)?|REDIS|POSTGRES(QL)?|PG|MYSQL|MARIADB|MSSQL|SQLSERVER|AMQP|RABBITMQ|KAFKA|ELASTIC(SEARCH)?|CLICKHOUSE|COCKROACH(DB)?|NEON|SUPABASE|TURSO|JDBC)(_[A-Z0-9]+)?_(URL|URI)$/;
+  /(^|_)(DATABASE|DB|MONGO(DB)?|REDIS|POSTGRES(QL)?|PG|MYSQL|MARIADB|MSSQL|SQLSERVER|AMQP|RABBITMQ|KAFKA|ELASTIC(SEARCH)?|CLICKHOUSE|COCKROACH(DB)?|NEON|SUPABASE|TURSO|JDBC)(_[A-Z0-9]+)?_(URL|URI)(_[A-Z0-9]+)*$/;
 
 export function secretVariable(name: string): boolean {
   if (!/^[A-Z_][A-Z0-9_]*$/.test(name) || name === 'PWD' || name === 'OLDPWD') return false;

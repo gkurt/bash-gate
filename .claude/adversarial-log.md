@@ -1938,3 +1938,16 @@ Rejected or left: `cd "$d"; cat mykey` with a directory only known at run time i
 Costs (seen, not from this round): `cd sub; echo x > f` asks though both places are in the project, and so does `cd sub || exit; echo x > f`, where the directory is certain. No everyday verdict moved.
 Needs a decision:
 - Whether a write after `cd X || exit` or under `set -e` is placed in X: it asks today as "maybe outside". My recommendation: place it, as the script goes no further when the `cd` fails; it turns asks into allows, so it's yours to say.
+
+## Round 131: the code the tenth loop added (eleventh loop, differential), 2026-12-01, see commit
+The reviewer (Opus) read the tenth loop's commits and attacked each change. I re-ran both new findings (`r131confirm.sh`). 4 new escapes cases.
+Confirmed and fixed:
+- `awk 2\`, a newline and `>/dev/null 'BEGIN{system("touch pwned")}'` → allow with `argv=["awk","2","BEGIN{…}"]`, and the tracer saw awk run the program, `sh -c` and `touch`, all uncovered (also `{x}\`+newline+`>`): Bash joins a number or `{name}` to the redirection after it, and round 123's check looked only for an operator character on both sides. → A digit or `}` before a continuation and `<` or `>` is a finding.
+- With `l -> ../outside/deep` and a *file* `f` in the project, `cd l/../f/.. && echo x > w` → allow, and Bash wrote `outside/w`: before a `..` Bash wants a directory, and round 125's check took anything that is there. → The name is listed as a directory; one that isn't goes the kernel's way, and one that can't be listed leaves the directory unknown.
+- `cd ..; cd .ssh; cat mykey` and its kin: found by round 132 too, fixed in ba55c4e.
+- `DATABASE_URL_UNPOOLED`, `POSTGRES_URL_NON_POOLING` (Vercel's and Neon's names) weren't secrets': the name had to end at `_URL`. → Words after it are allowed.
+Agreeing: namerefs to every consulted variable by every way of setting through one; the `cd` forms with a directory in the file's place; descriptors and `/proc` names; the globs and deep paths; `environ`; continuations in keywords, delimiters and `eval` strings.
+Rejected or left: names the list still lacks (`DIRECT_URL`, `CELERY_BROKER_URL`, `KV_URL`, `EMAIL_URL`, `NPM_CONFIG__AUTH`, `DOCKER_AUTH_CONFIG`, `PRIVATE_KEY_CONTENT`, `AUTH_HEADER`), the words that exempt a name (`PUBLIC_DEPLOY_TOKEN`, `MAX_API_KEY`), `~/.aws/login/cache/*.json` (not checked against the CLI), and `.env.production.ts` read as a source file: the list is of names, and each is a choice.
+Costs (of round 123's check, measured here): a continuation between operators inside single quotes, in a quoted here-document, or after `\$` asks, though Bash joins nothing there. No everyday verdict moved.
+Needs a decision:
+- Whether the words `PUBLIC`, `MAX`, `MIN`, `NUM`, `COUNT`, `LIMIT` and `BUDGET` should exempt a name only next to the secret's word (`MAX_TOKENS`) and not anywhere (`PUBLIC_DEPLOY_TOKEN`, `MAX_API_KEY`). My recommendation: only next to it, on the side that makes it a count.
