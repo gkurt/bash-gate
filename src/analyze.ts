@@ -5638,16 +5638,18 @@ class Walker {
    */
   joinedOperator(code: string, ctx: Context): void {
     this.waitingBody(code, ctx);
+    // As Bash reads the two below: with continued lines joined.
+    const joined = code.replaceAll('\\\n', '');
     // `{a['$(ls)']}>f` names a descriptor's variable to Bash, which evaluates the subscript, quotes and all; the parser
     // reads a word and a redirection.
-    const named = /\{[A-Za-z_]\w*\[[^\n]*["'$`\\][^\n]*\]\}[<>]/.exec(code);
+    const named = /\{[A-Za-z_]\w*\[[^\n]*["'$`\\][^\n]*\]\}[<>]/.exec(joined);
     if (named) {
       const at: [number, number] = [named.index, named.index + named[0].length];
       this.finding(ctx, 'parse-error', "A descriptor's variable with a subscript Bash expands, which the parser read as a word", at);
     }
     // Bash ends an extglob group at the `)` that balances it, also one inside `${…}` or backquotes, where the parser
     // reads on to the `}`: in `[[ a == @(${x:-)} ]] ; ls #) ]]` Bash runs `ls`, which the parser took into the pattern.
-    const group = /[?*+@!]\([^\n]*(?:\$\{[^}\n]*\)|`[^`\n]*\))/.exec(code);
+    const group = /[?*+@!]\([^\n]*(?:\$\{[^}\n]*\)|`[^`\n]*\))/.exec(joined);
     if (group) {
       const at: [number, number] = [group.index, group.index + group[0].length];
       this.finding(ctx, 'parse-error', 'A `)` inside an expansion in an extglob group, where Bash ends the group', at);
@@ -5666,7 +5668,13 @@ class Walker {
    */
   waitingBody(code: string, ctx: Context): void {
     let start = 0;
-    for (const line of code.split('\n').slice(0, -1)) {
+    // Bash joins continued lines first: `cat <<\`, a newline and `: ; a=(` is one line.
+    const joined = code.replaceAll('\\\n', '');
+    const span = (from: number, to: number): [number, number] => {
+      const shift = (at: number) => at + (code.length - joined.length) * Number(at > 0);
+      return [Math.min(from, code.length), Math.min(shift(to), code.length)];
+    };
+    for (const line of joined.split('\n').slice(0, -1)) {
       const opened = /<<(?!<)/.exec(line);
       const rest = opened ? line.slice(opened.index) : '';
       const test = rest.indexOf('[[');
@@ -5680,7 +5688,7 @@ class Walker {
           ctx,
           'parse-error',
           'A here-document waits for its body where a line ends inside `[[ … ]]` or an array, which Bash reads there',
-          [start + opened!.index, start + line.length],
+          span(start + opened!.index, start + line.length),
         );
         return;
       }

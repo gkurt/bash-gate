@@ -381,6 +381,8 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ['c=ls; c=rm <<< "$($c -rf ~)"', 'deny', "the same, in an assignment's here-string"],
   ['d=.; d=.. x=$(touch $d/m)', 'ask', 'the same, naming where it writes'],
   ['d=.; d=.. true $(touch $d/m)', 'allow', "a substitution in a command's words, expanded before its assignments"],
+  ['cat <<\\\n: ; a=(\n:\n)\n\ntouch q\n:', 'ask', 'a here-document whose delimiter is on a continued line, waiting inside an array'],
+  ['[[ a == @(${x:-\\\n)} ]] ; touch q #) ]]', 'ask', 'an extglob group closed in an expansion across a continued line'],
   [
     'cat <<! ; [[ -n x ||\n!\n-n y ]]\ntouch q\n!',
     'ask',
