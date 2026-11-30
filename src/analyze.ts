@@ -1886,8 +1886,12 @@ class Walker {
         node.descriptor?.type === 'FileDescriptorVariable'
       ) {
         // `exec {fd}>f` assigns fd the descriptor's number.
-        const variable = node.descriptor.name;
-        state.vars.set(variable, this.assigned(variable, { kind: 'dynamic', numeric: true }, state, ctx, this.at(ctx, state, node), true));
+        // `{a[i]}>f` evaluates the subscript and assigns that element.
+        const [variable = '', element] = node.descriptor.name.split(/(?=\[)/, 2) as [string?, string?];
+        const call = this.at(ctx, state, node);
+        if (element !== undefined) this.subscript(node.descriptor.name, state, ctx, call);
+        const whole = element === undefined || lookupIn(state)(variable) === undefined;
+        state.vars.set(variable, this.assigned(variable, { kind: 'dynamic', ...(whole ? { numeric: true } : {}) }, state, ctx, call, true));
       }
       if (node.type === 'HereDoc' && !node.delimiter?.quoted && node.body.parts?.some((part) => part.type !== 'Literal')) {
         // Bash joins the body's lines before it reads anything in them, quotes included: `$(cat '.en\⏎v')` reads
@@ -2054,7 +2058,11 @@ class Walker {
     };
     visit(expression);
     for (const { variable, numeric } of writes) {
-      const value: Value = { kind: 'dynamic', ...(numeric ? { numeric: true } : {}) };
+      // Bash may not get to it (`1 || (x = 0)`, an error before it, a word it doesn't expand, a key of an associative
+      // array) or assign one element only, so what the variable held may still be there: a number only if that was one.
+      const old = lookup(variable);
+      const was = old === undefined || (old.kind === 'static' ? /^\s*-?\d*\s*$/.test(old.value) : old.numeric === true);
+      const value: Value = { kind: 'dynamic', ...(numeric && was ? { numeric: true } : {}) };
       state.vars.set(variable, this.assigned(variable, value, state, ctx, this.at(ctx, state, expression), true));
     }
   }
@@ -5549,6 +5557,13 @@ class Walker {
    */
   joinedOperator(code: string, ctx: Context): void {
     this.waitingBody(code, ctx);
+    // `{a['$(ls)']}>f` names a descriptor's variable to Bash, which evaluates the subscript, quotes and all; the parser
+    // reads a word and a redirection.
+    const named = /\{[A-Za-z_]\w*\[[^\n]*["'$`\\][^\n]*\]\}[<>]/.exec(code);
+    if (named) {
+      const at: [number, number] = [named.index, named.index + named[0].length];
+      this.finding(ctx, 'parse-error', "A descriptor's variable with a subscript Bash expands, which the parser read as a word", at);
+    }
     const split = /[()<>&|;]\\\n(?:\\\n)*[()<>&|;]|<<\\\n(?:\\\n)*-|\$\\\n|[\d}]\\\n(?:\\\n)*[<>]/.exec(code);
     if (!split) return;
     const where: [number, number] = [split.index, split.index + split[0].length];

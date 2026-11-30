@@ -2072,3 +2072,16 @@ Not tried by the reviewer: `for ((…` across a line, extglob lists, `select`, `
 Needs a decision:
 - `read -r -d '' s <<'EOF'` asks as a secret read, a common idiom; `-d x` doesn't. My recommendation: find why and allow it.
 - `$'…'` in an unquoted body asks, where Bash takes it as text. My recommendation: leave.
+
+## Round 141: arithmetic contexts against Bash 5.2 (twelfth loop), 2026-12-01, see commit
+The reviewer (Opus) ran static cases, combined runs and ten traced scripts. 10 new escapes cases. I probed ten more of the reported forms on the fixed code: all ask.
+Confirmed and fixed:
+- An arithmetic `=` was applied as made, the variable a number after it, wherever it stood: `x='b[$(touch m)]'; (( 1 || (x = 0) )); echo $((x))` → allow, and Bash ran `touch`. The same with `0 &&`, a ternary, after `1/0,`, in `declare -i z='1 || (x = 0)'`, in a subscript, in `${y:-$((x=0))}` with `y` set, in `[[ 1 -eq 1 || x=0 -eq 0 ]]`, and in a `case` pattern after the one that matched.
+- `(( a[1] = 0 ))` made all of `a` a number: `a=(1 'b[$(touch m)]'); (( a[0] = 0 )); echo $((a[1]))`.
+- An associative array's key is text: `declare -A h; h[x=0]=1` assigns nothing to `x`, and was read as arithmetic that does. → All three: a variable an arithmetic assignment names is a number after it only if it was one, or unset, before.
+- `ls {a[p]}>/dev/null` evaluates `p`, which wasn't walked, and assigned a variable named `a[p]`. → The subscript is evaluated and the element's variable is no number unless it was unset.
+- `: {a['$(touch m)']}>/dev/null` ran `touch`: the parser reads a word and a `>`. → A `parse-error` finding for `{name[…]}` before a redirection with a quote, `$` or backslash in the subscript.
+Agreeing: every context of the brief reached by a static value; prefix assignments around builtins; numbers the analysis tracks (`printf %x`, `$-`, `${#y}`); writes in subshells; namerefs; the builtins that take numbers without evaluating them.
+Costs: `s=abc; (( s = 3 )); echo $((s))` asks now, where it was allowed and right. Seen: every subscript is arithmetic to the analysis, so an associative array's key naming a variable with code asks.
+Needs a decision:
+- Track `declare -A`, so that a key is text. My recommendation: do it, when a cost of it shows up in practice.
