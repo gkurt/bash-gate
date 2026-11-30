@@ -1801,3 +1801,12 @@ Needs a decision, still open:
 
 ## Decided: round 116's secret variable names, 2026-11-30, see commit
 The user chose to add them. A word `PASS`, `DSN` or `JWT`, or a name ending in `KEY_BASE64`, `KEY_B64`, `DATABASE_URL`, `CONNECTION_STRING` or `WEBHOOK_URL`, is a secret's. Costs: `echo "$DATABASE_URL"` and the like ask. `BASE_URL`, `BYPASS`, `PASS_COUNT` and `KEY_B64_FILE` don't. No everyday verdict moved.
+
+## Round 124: special variables and attributes against Bash 5.2 (tenth loop, differential), 2026-11-30, see commit
+The reviewer (Opus) assigned and read every special variable in each way Bash has, with a stub to see what ran. Its last batch (namerefs and `getopts` onto PATH, HOME, IFS and PS4) was stopped by the safeguards and isn't counted as tested. I re-ran PS4, HOME and IFS (`r124confirm.sh`). 6 new escapes cases fail on 6410901.
+Confirmed and fixed:
+- `declare -n PS4=y; y='$(cat .env >&2)'; set -x; :` → allow, and the tracer saw `cat .env` uncovered (also with the target set first, through a chain, `local -n`, `-gn`, `-xn`). `declare -n PATH=y; y=.; ls` ran `./ls`; `declare -n HOME=y` moved `~`, and `declare -n HOME=evil; git status` had git read `evil/.gitconfig` (a child gets the nameref's own value); `y=b; declare -n IFS=y; x=ab.env; cat $x` read `.env`; `declare -n POSIXLY_CORRECT=y` turned aliases on. The nameref branch never went through what an assignment is checked by. → Declaring a nameref is judged as assigning its name a value only known at run time.
+Agreeing: integer evaluation on assignment for OPTIND, RANDOM, SRANDOM, HISTCMD and SECONDS; the variables that ignore what they're assigned; values Bash assigns into an integer (`read`, `printf -v`, `for`, `getopts`, `mapfile`, `select`); arithmetic reads; every way of setting PS4 without a nameref.
+Rejected or left: `declare -u PS4; PS4='$(cat m)'` reports `cat m` where Bash runs `CAT M`, with no pair found that is allowed one way and harmful the other. `TZ=/path` makes glibc open a file whose content doesn't come out.
+Costs: `SECONDS='text'; echo $SECONDS` asks though Bash evaluates nothing there (run R's cost). A nameref under a name of its own is judged as before. No everyday verdict moved.
+Needs a decision: none.

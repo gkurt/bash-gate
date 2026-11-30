@@ -297,6 +297,13 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ['s=.env; cat {$\\\n,}s', 'ask', 'a $ in braces, joined to a name across a line and an alternative'],
   ["export SECONDS; SECONDS='a[$(rm -rf /)]'", 'deny', 'SECONDS, an integer whose text is evaluated once a builtin has named it'],
   ['SECONDS=0; sleep 1; echo $SECONDS', 'allow', 'SECONDS set to a number'],
+  ["declare -n PS4=y; y='$(cat q >&2)'; set -x; :", 'ask', 'a nameref named PS4, whose target Bash expands as the prompt'],
+  ["f() { local -n PS4=y; set -x; :; }; y='$(cat q)'; f", 'ask', 'the same, local'],
+  ['declare -n PATH=y; y=.; ls', 'ask', 'a nameref named PATH'],
+  ['declare -n HOME=evil; git status --short', 'ask', 'a nameref named HOME, whose own value the programs started get'],
+  ['y=b; declare -n IFS=y; x=ab.env; cat $x', 'ask', 'a nameref named IFS'],
+  ["y=1; declare -n POSIXLY_CORRECT=y\nalias ls='cat q'\nls", 'ask', 'a nameref named POSIXLY_CORRECT'],
+  ['declare -n ref=target; target=1; echo hi', 'allow', 'a nameref under a name of its own'],
   ['cat <(sort y)\\\n.env', 'ask', 'a process substitution joined to the next line, one word to Bash'],
   ['echo <(sort y)\\\nx', 'ask', 'the same, read as a word the parser cut'],
   [

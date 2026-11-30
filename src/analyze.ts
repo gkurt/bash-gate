@@ -3190,6 +3190,9 @@ class Walker {
             // takes the export away.) Each read of it reads that variable, subscript and all: `a[$(ls)]` runs `ls`.
             if (match[2])
               this.nameWord(arg.kind === 'static' ? { kind: 'static', value: text.slice(match[0].length) } : arg, state, ctx, call);
+            // Bash and the programs it starts read the variable under this name still: `declare -n PS4=y` makes y's
+            // value the prompt, and `declare -n HOME=y` what `~` is. So it's assigned a value only known at run time.
+            this.assigned(variable, { kind: 'dynamic' }, state, ctx, call, true);
             state.refs.add(variable);
             state.vars.set(variable, { kind: 'dynamic' });
             continue;
