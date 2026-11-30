@@ -737,7 +737,7 @@ describe('invocations', () => {
 
   test("a package.json the script writes first isn't the one its scripts are read from", () => {
     const fs = snapshot({
-      files: { '/repo/package.json': JSON.stringify({ scripts: { test: 'cat ok' } }), ...npmConfigs },
+      files: { '/repo/package.json': JSON.stringify({ scripts: { test: 'cat ok' } }), '/repo/HEAD': null, '/HEAD': null, ...npmConfigs },
       realpaths: {
         '/repo': '/repo',
         '/repo/package.json': '/repo/package.json',
@@ -1567,5 +1567,64 @@ describe('a filesystem that could answer and does not', () => {
     };
     expect(check('npm test', recommended, { cwd: '/p', fs }).decision).toBe('ask');
     expect(check('git config -f /dev/zero --list', recommended, { cwd: '/p', fs }).decision).toBe('ask');
+  });
+});
+
+describe('a git directory by another name', () => {
+  const tree = (files: Record<string, string>, links: Record<string, string> = {}) => {
+    const dirs = new Set(
+      Object.keys(files).flatMap((path) => path.split('/').map((_, index, parts) => parts.slice(0, index).join('/') || '/')),
+    );
+    return {
+      readFile: (path: string) => files[path] ?? null,
+      realpath: (path: string) => links[path] ?? (path in files || dirs.has(path) ? path : null),
+    };
+  };
+  const config = '[core]\n\tbare = false\n';
+  const decision = (source: string, fs: ReturnType<typeof tree>) => check(source, recommended, { cwd: '/repo', fs }).decision;
+
+  test('a write into the directory a `.git` file names asks', () => {
+    const fs = tree({
+      '/repo/.git': 'gitdir: store/repo.git\n',
+      '/repo/store/repo.git/HEAD': 'ref: refs/heads/main\n',
+      '/repo/store/repo.git/config': `${config}[remote "origin"]
+	url = https://ci:abcdef0123456789@example.invalid/r.git
+`,
+    });
+    for (const source of [
+      "echo 'touch m' > store/repo.git/hooks/pre-commit",
+      'echo x >> store/repo.git/config',
+      'cp a store/repo.git/hooks/post-checkout',
+      'mkdir -p store/repo.git/hooks',
+      'cd store/repo.git && echo x > hooks/pre-commit',
+    ])
+      expect([source, decision(source, fs)]).toEqual([source, 'ask']);
+    expect(decision('echo x > store/notes.txt', fs)).toBe('allow');
+    expect(decision('cat store/repo.git/config', fs)).toBe('ask');
+  });
+
+  test("a write into a bare repository, or a worktree's directory, asks", () => {
+    const fs = tree({
+      '/repo/repo.git/HEAD': 'ref: refs/heads/main\n',
+      '/repo/store/main.git/worktrees/wt/HEAD': '0123456789012345678901234567890123456789\n',
+      '/repo/docs/HEAD': 'the head of the document\n',
+    });
+    expect(decision('echo x > repo.git/hooks/pre-receive', fs)).toBe('ask');
+    expect(decision('echo x > store/main.git/worktrees/wt/commondir', fs)).toBe('ask');
+    expect(decision('echo x > docs/notes.txt', fs)).toBe('allow');
+  });
+
+  test("a write to a file the repository's config includes, or under a linked hooks directory, asks", () => {
+    const included = tree({ '/repo/.git/config': '[include]\n\tpath = ../gitconfig.local\n', '/repo/gitconfig.local': '' });
+    expect(decision('echo x >> gitconfig.local', included)).toBe('ask');
+    expect(decision('echo x >> other.local', included)).toBe('allow');
+    const linked = tree({ '/repo/.git/config': config, '/repo/githooks/pre-commit': '' }, { '/repo/.git/hooks': '/repo/githooks' });
+    expect(decision('echo x > githooks/post-index-change', linked)).toBe('ask');
+    expect(decision('echo x > hooks.txt', linked)).toBe('allow');
+  });
+
+  test("a filesystem that doesn't say whether a `HEAD` is there asks", () => {
+    const fs = { readFile: (path: string) => (path.endsWith('/HEAD') ? undefined : null), realpath: (path: string) => path };
+    expect(check('echo x > out.txt', recommended, { cwd: '/repo', fs }).decision).toBe('ask');
   });
 });

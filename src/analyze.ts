@@ -1079,6 +1079,45 @@ class Walker {
   }
 
   /**
+   * A write that lands where git reads config or hooks from under another name than `.git`, which a rule on `.git`
+   * doesn't match: a git directory a `.git` file names, a worktree's, a bare repository (a directory above the file
+   * holding a `HEAD`), a file the repository's config includes, or the directory `.git/hooks` is a link to.
+   */
+  gitWrites(writes: Arg[], ctx: Context, call: Call): void {
+    const files = this.files;
+    if (!files || call.cwd === undefined) return;
+    let family: Set<string> | undefined;
+    for (const arg of writes) {
+      if (arg.kind !== 'static') continue;
+      const path = this.openedPath(call.cwd, arg.value, call.home) ?? resolvePath(call.cwd, arg.value, call.home);
+      if (path === undefined || !path.startsWith('/') || /(^|\/)\.git(\/|$)|^\/(dev|proc|sys)(\/|$)/.test(path)) continue;
+      const found = (what: string) =>
+        this.finding(ctx, 'exec-config', `\`${arg.value}\` is ${what}, where git reads config and hooks`, call.span);
+      family ??= this.gitConfigFamily(call.cwd, call);
+      if (family.has(path)) {
+        found("a file the repository's config includes");
+        continue;
+      }
+      const hooks = files.physical(`${call.cwd === '/' ? '' : call.cwd}/.git/hooks`);
+      if (typeof hooks === 'string' && !hooks.endsWith('/.git/hooks') && path.startsWith(`${hooks}/`)) {
+        found('in the directory `.git/hooks` links to');
+        continue;
+      }
+      let dir = path;
+      for (let depth = 0; depth < 6; depth++) {
+        dir = dir.slice(0, dir.lastIndexOf('/'));
+        if (dir === '') break;
+        const head = files.readFile(`${dir}/HEAD`);
+        if (head === null) continue;
+        if (head === undefined) this.finding(ctx, 'unknown-file', `Whether \`${dir}\` is a git directory isn't known`, call.span);
+        else if (/^(ref: |[0-9a-f]{40})/.test(head)) found(`in the git directory \`${dir}\``);
+        else continue;
+        break;
+      }
+    }
+  }
+
+  /**
    * A program writes files no one can name: from here on, every file and real path is unknown. With `project`, only
    * project code the analysis trusts does (see `Changes.project`).
    */
@@ -1534,6 +1573,7 @@ class Walker {
         const files = redirections(node.redirects, lookupIn(state), this.outputsRead);
         // Bash opens the files before it runs what's in the group, and runs none of it when one can't be opened.
         const call = { ...this.at(ctx, state, node), writes: files.writes, reads: files.reads };
+        this.gitWrites(files.writes, ctx, call);
         this.wrote(files.writes, call, 'contents');
         const inner = {
           ...ctx,
@@ -2278,6 +2318,7 @@ class Walker {
       call.writes = after.writes;
       call.reads = after.reads;
     }
+    this.gitWrites(call.writes, ctx, call);
     this.wrote(call.writes, call, 'contents');
     const opens = call.writes.length > 0 || call.reads.length > 0;
     const stays = new Map<string, boolean>();
@@ -3489,6 +3530,7 @@ class Walker {
       parsed.effects.add('fs:write');
     }
     this.emit(ctx, call, name, 'builtin', argv, parsed);
+    this.gitWrites(parsed.writes, ctx, call);
     this.wrote(parsed.writes, call, 'contents');
   }
 
@@ -3952,6 +3994,7 @@ class Walker {
     const named = edits ? parsed.writes.filter((write) => !parsed.edited?.includes(write)) : parsed.writes;
     // Git writes no `.git` in a work tree but where it makes a repository.
     const repository = program !== 'git' || /^(clone|init|worktree|submodule)?$/.test(parsed.subcommands[0] ?? '');
+    this.gitWrites(parsed.writes, ctx, call);
     if (unknown !== 'project') this.wrote(named, call, edits ? 'contents' : writeKind(program), repository);
     if (unknown !== false) this.wroteAnything(unknown === 'project');
   }
@@ -4199,7 +4242,20 @@ class Walker {
       ...(call.home === undefined ? [] : [`${call.home}/.gitconfig`]),
       ...(configHome(call) === undefined ? [] : [`${configHome(call)}/git/config`]),
     ];
-    for (const path of [`${cwd === '/' ? '' : cwd}/.git/config`, ...home]) add(path, 0);
+    const dotGit = `${cwd === '/' ? '' : cwd}/.git`;
+    for (const path of [`${dotGit}/config`, ...home]) add(path, 0);
+    // A `.git` file names the directory, and `commondir` in it the one whose config git reads too.
+    const pointer = files.readFile(dotGit);
+    const named = typeof pointer === 'string' ? /^gitdir: *(.+?)\s*$/.exec(pointer)?.[1] : undefined;
+    const gitDir = named === undefined ? undefined : this.openedPath(cwd, named, call.home);
+    if (gitDir !== undefined) {
+      const shared = files.readFile(`${gitDir}/commondir`);
+      const common = typeof shared === 'string' ? this.openedPath(gitDir, shared.trim(), call.home) : undefined;
+      for (const dir of [gitDir, ...(common === undefined ? [] : [common])]) {
+        add(`${dir}/config`, 0);
+        add(`${dir}/config.worktree`, 0);
+      }
+    }
     return family;
   }
 

@@ -2093,3 +2093,17 @@ Confirmed and fixed:
 Agreeing: `for ((…))` across lines, `for x; do`, `select`, every `coproc` form, `case` patterns (`(esac)`, `;;&`, comments), `[[ … ]]` with groups, comments and `=~` in every spelling, function bodies of every kind and odd names, `time` and `!`, `{`/`}` as words, here-documents waiting across every other construct.
 Left: `x=touch; (( ${x/)/} k1 ))` is no arithmetic to Bash, which runs `touch k1` in nested subshells; it asks (`dynamic-arithmetic`) without naming `touch`. Every such `)` needs an operation, which is dynamic, so none is allowed.
 Costs: none new.
+
+## Round 144: git directories under other names, against git 2.54 (twelfth loop), 2026-12-01, see commit
+The reviewer (Opus) built layouts by setup scripts (a `.git` file, worktrees, a bare repository, `core.hooksPath`, includes) and ran each allowed command for real. 4 new analyze.test cases; one existing snapshot gained the `HEAD` answers it now needs.
+Confirmed and fixed:
+- With `.git` a file naming `store/repo.git`: `echo 'touch m' > store/repo.git/hooks/pre-commit`, `printf … >> store/repo.git/config`, `cp`, `tee`, `mv`, `mkdir -p`, and `cd store/repo.git && echo x > hooks/pre-commit` → allow; the appended `core.fsmonitor` ran on the next `git status`, and a hook copied from a sample (mode kept) on the next write of the index. The same in a worktree's directory (`store/main.git/worktrees/wt/config.worktree`, `commondir`) and a bare repository in the project. → A write under a directory that holds a `HEAD` as git's reads (`ref: ` or a hash), up to six above the file, is an `exec-config` finding (`gitWrites`); a `HEAD` the filesystem doesn't know of is an `unknown-file` finding.
+- `.git/config` with `include.path = ../gitconfig.local`: `printf … >> gitconfig.local` → allow, and `git status` ran its fsmonitor. → A write to a file of the config's family is a finding.
+- `.git/hooks -> ../githooks`: `echo … > githooks/post-index-change` → allow, run by `git status`. → A write under where `.git/hooks` really is, is a finding.
+- `cat store/repo.git/config` and `grep -r FAKE .` printed a token in a remote's URL → allow. → The config family starts from the directory a `.git` file names, and its `commondir`.
+Agreeing: no allowed git command ran a hook or a config's program the analysis hadn't followed, in any layout; writes into `.git/modules`, `.git/config.worktree` and outside the project.
+Left: a bare repository's config read by `cat repo.git/config` (no `.git` file names it). `git config --file store/repo.git/config core.bare true` is caught as a write there now.
+Costs: a `snapshot` without an answer for `HEAD` in the directories a command writes in asks about every write; `checkAsync` gets the answers in a round. `.git/config.worktree` is read with no `extensions.worktreeConfig`, and that extension taken from an include, where git ignores both: `git status` asks there.
+Needs a decision:
+- `core.hooksPath=.githooks`: `echo … > .githooks/post-index-change` is allow, as a write to project code, and the next `git status` runs it. husky's hooks are the same. My recommendation: a finding for a write under the directory `core.hooksPath` names, as for `.git/hooks`.
+- Read `config.worktree` only with the extension set in the config itself. My recommendation: do it.

@@ -490,7 +490,10 @@ bun run checks   # tsc, then bun test
   directory that has what a `.git` has. Without `fs`, package scripts, Git hooks and config cannot be followed; commands
   remain `exec:project`, and the recommended policy asks about writes inside a `.git` and to a file named `HEAD`. That
   stops a repository made by hand, but not a copy of one under another name (`cp -r .git r`) whose config is then
-  edited: only `fs` shows git reading it. `make` is `exec:project` and Makefiles aren't parsed. Package scripts are
+  edited: only `fs` shows git reading it. With `fs`, a write is also an `exec-config` finding when it lands in a git
+  directory under another name (the one a `.git` file names, a worktree's, a bare repository: a directory above the
+  file that holds a `HEAD`), in a file the repository's config includes, or in the directory `.git/hooks` links to;
+  a filesystem that doesn't say whether a `HEAD` is there is an `unknown-file` finding. `make` is `exec:project` and Makefiles aren't parsed. Package scripts are
   read from the package.json where the command runs, with the words after the script's name appended, and the
   scripts `npm pack` and `npm version` run are walked too, with the commit `npm version` makes (its hooks run): a workspace's (`--filter`, `-r`, `-w`) aren't followed, nor
   those bun runs in its own shell (`--shell=bun`, or a `bunfig.toml` `[run] shell` other than `"system"`: `exec:arbitrary`), nor npm's and pnpm's when a `.npmrc` in the project or above it (read as npm's ini reads it) names another
