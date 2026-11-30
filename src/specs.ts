@@ -804,10 +804,13 @@ function listed(...names: string[]): (parsed: Parsed) => void {
  */
 function searched(always: boolean): (parsed: Parsed) => void {
   return (parsed) => {
-    const recursive = ['--recursive', '--dereference-recursive'].some((name) => parsed.options[name]);
-    if (!always && !recursive) return;
+    const recursive = ['--recursive', '--dereference-recursive', '--directories'].some((name) => parsed.options[name]);
+    // An option this doesn't know may be `-r`, or may have taken the next word as its value: the words can't be counted.
+    const unsure = parsed.unknownOptions.length > 0 || parsed.maybeOptions;
+    if (!always && !recursive && !unsure) return;
     const given = ['--regexp', '--file'].some((name) => parsed.options[name]) || (always && !!parsed.options['--files']);
-    if (parsed.positionals.length > (given ? 0 : 1) || parsed.positionals.some((arg) => arg.kind === 'dynamic')) return;
+    const counted = parsed.positionals.length > (given ? 0 : 1) || parsed.positionals.some((arg) => arg.kind === 'dynamic');
+    if (counted && !unsure) return;
     parsed.reads.push({ kind: 'static', value: '.' });
   };
 }
@@ -7102,6 +7105,19 @@ const programs: Record<string, CommandSpec> = {
       '--include=',
       '--exclude=',
       '--exclude-dir=',
+      o('--exclude-from=', { role: 'read' }),
+      '-d= --directories=',
+      '-D= --devices=',
+      '--binary-files=',
+      '--label=',
+      '--group-separator=',
+      '--no-group-separator',
+      '-T --initial-tab',
+      '-Z --null',
+      '-U --binary',
+      '-b --byte-offset',
+      '-I',
+      '--line-buffered',
       '--color=?',
       '--colour=?',
       '-r --recursive',
@@ -7145,6 +7161,24 @@ const programs: Record<string, CommandSpec> = {
       o('--pre=', { effects: ['exec:arbitrary'] }),
       o('--hostname-bin=', { effects: ['exec:arbitrary'] }),
       '--pre-glob=',
+      o('--ignore-file=', { role: 'read' }),
+      '-r= --replace=',
+      '-E= --encoding=',
+      '--engine=',
+      '--sort=',
+      '--sortr=',
+      '--max-filesize=',
+      '--context-separator=',
+      '--field-context-separator=',
+      '--field-match-separator=',
+      '--path-separator=',
+      '--colors=',
+      '--hyperlink-format=',
+      '--type-add=',
+      '--type-clear=',
+      '--dfa-size-limit=',
+      '--regex-size-limit=',
+      '--generate=',
       '-i --ignore-case',
       '-S --smart-case',
       '-s --case-sensitive',

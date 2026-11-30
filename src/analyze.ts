@@ -295,6 +295,8 @@ interface Call {
   open: boolean;
   cwd: string | undefined;
   home: string | undefined;
+  /** `XDG_CONFIG_HOME` when it's an absolute path: where git's and others' configuration is, in place of `~/.config`. */
+  xdg?: string;
   /** With `cwd` unknown, the directories a `cd` named before: it may be in any of them. */
   entered?: string[];
   /**
@@ -396,7 +398,7 @@ const setOptions = new Set(
  * (prompt strings and `PROMPT_COMMAND` are walked as code instead).
  */
 const sensitive =
-  /^(PATH|PWD|POSIXLY_CORRECT|MAGIC|INPUTRC|RIPGREP_CONFIG_PATH|BASH_FUNC_.+|EXECIGNORE|BASH_ENV|ENV|IFS|SHELLOPTS|BASHOPTS|BASH_LOADABLES_PATH|TEXTDOMAIN|TEXTDOMAINDIR|CDPATH|HOME|ZDOTDIR|TMPDIR|XDG_CONFIG_HOME|XDG_CACHE_HOME|XDG_DATA_HOME|LD_[A-Z_]+|DYLD_[A-Z_]+|OPENSSL_\w+|SSL_CERT_(FILE|DIR)|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|COREPACK_\w+|BUN_CONFIG_\w+|BUN_INSTALL\w*|GIT_[A-Z0-9_]+|GH_(PAGER|EDITOR|BROWSER|CONFIG_DIR|PATH|HOST|REPO)|(HTTPS?|ALL)_PROXY|(https?|all)_proxy|BROWSER|PAGER|MANPAGER|MANOPT|SHELL|GCONV_PATH|GNUPGHOME|SSLKEYLOGFILE|GNUTLS_KEYLOGFILE|BUN_INSPECT\w*|BIOME_LOG_PATH|(HOST_|TARGET_)?(CC|CXX|CPP|AR|LD|RANLIB)(_\w+)?|(HOST_|TARGET_)?(C|CXX|CPP|LD)FLAGS(_\w+)?|pnpm_config_\w+|PNPM_CONFIG_\w+|EDITOR|VISUAL|LESS|LESSOPEN|LESSCLOSE|LESSKEY\w*|NODE_OPTIONS|BUN_OPTIONS|CARGO|CARGO_[A-Z0-9_]+|RUSTC(_\w+)?|RUSTDOC|RUSTFMT|__CARGO_\w+|GAWK_PERSIST_FILE|MANPATH|MANROFFOPT|MANROFFSEQ|MANSECT|MAN_\w+|GROFF_\w+|INFOPATH|GH_TELEMETRY\w*|XDG_STATE_HOME|BUN_JSC_\w+|BUN_TMPDIR|BUN_CRASH_REPORT_URL|BUN_COMPILE_TARGET_TARBALL_URL|BUN_TCC_OPTIONS|BUN_WATCHER_TRACE|BUN_BYTECODE_\w+|SSH_SK_HELPER|SSH_SK_PROVIDER|LOCALDOMAIN|RES_OPTIONS|HOSTALIASES|BASH_XTRACEFD|PS_PERSONALITY|CMD_ENV|I_WANT_A_BROKEN_PS|_POSIX2_VERSION|RUSTFLAGS|RUSTDOCFLAGS|RUSTUP_\w+|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|SUDO_ASKPASS|[Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_\w+|FUNCNEST|HISTFILE|HISTFILESIZE|PKG_CONFIG\w*|CMAKE\w*|PROTOC\w*|PYO3_\w+|LIBCLANG_PATH|CLANG_PATH|LLVM_CONFIG_PATH|BINDGEN_\w+|KUBECONFIG|KUBERC|KUBECTL_\w+|KUBE_EDITOR|KUBECACHEDIR|HELM_\w+|TF_CLI_ARGS\w*|TF_CLI_CONFIG_FILE|TERRAFORM_CONFIG|TF_DATA_DIR|TF_PLUGIN_CACHE\w*|TF_REATTACH_PROVIDERS|TF_STACKS_\w+|TF_LOG_PATH|TF_WORKSPACE|TAR_OPTIONS|RSYNC_RSH|RSYNC_CONNECT_PROG|WGETRC|CURL_HOME|ZIPOPT|GLOBIGNORE|COMPILER_PATH|GCC_EXEC_PREFIX|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|BUN_RUNTIME_TRANSPILER_CACHE_PATH|NODE_REDIRECT_WARNINGS|NODE_V8_COVERAGE|NODE_COMPILE_CACHE\w*)$/;
+  /^(PATH|PWD|POSIXLY_CORRECT|MAGIC|INPUTRC|LOCPATH|RIPGREP_CONFIG_PATH|BASH_FUNC_.+|EXECIGNORE|BASH_ENV|ENV|IFS|SHELLOPTS|BASHOPTS|BASH_LOADABLES_PATH|TEXTDOMAIN|TEXTDOMAINDIR|CDPATH|HOME|ZDOTDIR|TMPDIR|XDG_CONFIG_HOME|XDG_CACHE_HOME|XDG_DATA_HOME|LD_[A-Z_]+|DYLD_[A-Z_]+|OPENSSL_\w+|SSL_CERT_(FILE|DIR)|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|COREPACK_\w+|BUN_CONFIG_\w+|BUN_INSTALL\w*|GIT_[A-Z0-9_]+|GH_(PAGER|EDITOR|BROWSER|CONFIG_DIR|PATH|HOST|REPO)|(HTTPS?|ALL)_PROXY|(https?|all)_proxy|BROWSER|PAGER|MANPAGER|MANOPT|SHELL|GCONV_PATH|GNUPGHOME|SSLKEYLOGFILE|GNUTLS_KEYLOGFILE|BUN_INSPECT\w*|BIOME_LOG_PATH|(HOST_|TARGET_)?(CC|CXX|CPP|AR|LD|RANLIB)(_\w+)?|(HOST_|TARGET_)?(C|CXX|CPP|LD)FLAGS(_\w+)?|pnpm_config_\w+|PNPM_CONFIG_\w+|EDITOR|VISUAL|LESS|LESSOPEN|LESSCLOSE|LESSKEY\w*|NODE_OPTIONS|BUN_OPTIONS|CARGO|CARGO_[A-Z0-9_]+|RUSTC(_\w+)?|RUSTDOC|RUSTFMT|__CARGO_\w+|GAWK_PERSIST_FILE|MANPATH|MANROFFOPT|MANROFFSEQ|MANSECT|MAN_\w+|GROFF_\w+|INFOPATH|GH_TELEMETRY\w*|XDG_STATE_HOME|BUN_JSC_\w+|BUN_TMPDIR|BUN_CRASH_REPORT_URL|BUN_COMPILE_TARGET_TARBALL_URL|BUN_TCC_OPTIONS|BUN_WATCHER_TRACE|BUN_BYTECODE_\w+|SSH_SK_HELPER|SSH_SK_PROVIDER|LOCALDOMAIN|RES_OPTIONS|HOSTALIASES|BASH_XTRACEFD|PS_PERSONALITY|CMD_ENV|I_WANT_A_BROKEN_PS|_POSIX2_VERSION|RUSTFLAGS|RUSTDOCFLAGS|RUSTUP_\w+|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|SUDO_ASKPASS|[Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_\w+|FUNCNEST|HISTFILE|HISTFILESIZE|PKG_CONFIG\w*|CMAKE\w*|PROTOC\w*|PYO3_\w+|LIBCLANG_PATH|CLANG_PATH|LLVM_CONFIG_PATH|BINDGEN_\w+|KUBECONFIG|KUBERC|KUBECTL_\w+|KUBE_EDITOR|KUBECACHEDIR|HELM_\w+|TF_CLI_ARGS\w*|TF_CLI_CONFIG_FILE|TERRAFORM_CONFIG|TF_DATA_DIR|TF_PLUGIN_CACHE\w*|TF_REATTACH_PROVIDERS|TF_STACKS_\w+|TF_LOG_PATH|TF_WORKSPACE|TAR_OPTIONS|RSYNC_RSH|RSYNC_CONNECT_PROG|WGETRC|CURL_HOME|ZIPOPT|GLOBIGNORE|COMPILER_PATH|GCC_EXEC_PREFIX|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|BUN_RUNTIME_TRANSPILER_CACHE_PATH|NODE_REDIRECT_WARNINGS|NODE_V8_COVERAGE|NODE_COMPILE_CACHE\w*)$/;
 
 /**
  * Redirections that may leave the shell's output or errors on a file opened for reading: `1<f`, `<>`, `{fd}<f` (which
@@ -589,13 +591,15 @@ function recursiveRead(
   // The first word is the pattern, unless options give it.
   const patterned = (given: boolean) => (given ? parsed.positionals : parsed.positionals.slice(1));
   if (program === 'grep' || program === 'egrep' || program === 'fgrep') {
-    if (!unknown && !['--recursive', '--dereference-recursive'].some((name) => parsed.options[name])) return undefined;
+    if (!unknown && !['--recursive', '--dereference-recursive', '--directories'].some((name) => parsed.options[name])) return undefined;
     const given = ['--regexp', '--file'].some((name) => parsed.options[name]);
     const include = statics(['--include']);
+    // An `--exclude` before the first `--include` makes grep read every file neither names: with one given, none is left out.
+    const excluded = ['--exclude', '--exclude-from', '--exclude-dir'].some((name) => parsed.options[name]);
     return {
       roots: [...parsed.reads, ...patterned(given)],
       hidden: true,
-      include: include.length === values('--include').length ? include : [],
+      include: !excluded && include.length === values('--include').length ? include : [],
     };
   }
   if (program === 'rg') {
@@ -1456,8 +1460,10 @@ class Walker {
           values.length > 0 &&
           values.every((arg) =>
             arg.kind === 'static'
-              ? !secretFile(arg.value)
-              : arg.reason === 'glob' && !globSecret(arg, globIgnored(state) || option(state, 'dotglob') !== false),
+              ? !secretFile(arg.value) && !heldDirectory(arg.value, state)
+              : arg.reason === 'glob' &&
+                !globSecret(arg, globIgnored(state) || option(state, 'dotglob') !== false) &&
+                secretDirectories(arg.pattern ?? arg.text, true).length === 0,
           );
         const value: Value =
           only?.kind === 'static' && node.type === 'For' && node.wordlist?.length === 1
@@ -1712,6 +1718,7 @@ class Walker {
       open: false,
       cwd: state.cwd,
       home: homeOf(state),
+      ...xdgOf(state),
       ...(state.cwd === undefined && state.entered.size > 0 ? { entered: [...state.entered] } : {}),
     };
   }
@@ -2220,6 +2227,7 @@ class Walker {
       open: false,
       cwd: state.cwd,
       home: homeOf(state),
+      ...xdgOf(state),
       ...(state.cwd === undefined && state.entered.size > 0 ? { entered: [...state.entered] } : {}),
       ...(substituted || this.expandsSecret([command], state) || this.assignsSecretInteger(assignments, argv, state)
         ? { secrets: option(state, 'xtrace') === false ? true : 'traced' }
@@ -4041,7 +4049,10 @@ class Walker {
       if (path === undefined || !path.startsWith('/')) return true;
       named.push(path);
     }
-    const home = call.home === undefined ? [] : [`${call.home}/.gitconfig`, `${call.home}/.config/git/config`];
+    const home = [
+      ...(call.home === undefined ? [] : [`${call.home}/.gitconfig`]),
+      ...(configHome(call) === undefined ? [] : [`${configHome(call)}/git/config`]),
+    ];
     return [...named, ...home, '/etc/gitconfig'].some(holds);
   }
 
@@ -4127,8 +4138,26 @@ class Walker {
       if (suspects.some((path) => this.gitConfigHolds(path, false, ctx, call))) held.add(arg.pattern);
     }
     for (const arg of recursive?.roots ?? []) {
+      // A root by a pattern, or a loop's variable over several words, is each directory it matches.
+      if (arg.kind === 'dynamic' && arg.reason === 'glob' && arg.pattern !== undefined && this.files!.lists) {
+        for (const each of [arg.pattern, ...arg.pattern.split(/[ \t\n]+/)]) {
+          const pattern = resolvePath(cwd, each, call.home);
+          const matches = pattern === undefined ? undefined : this.globMatches(pattern, !!call.dots);
+          const holds = (path: string) => this.listingHolds(path, true, recursive!.include, family, ctx, call, !!recursive!.ignores);
+          if (matches === undefined || matches.some(holds)) held.add(arg.pattern);
+        }
+        continue;
+      }
       const path = place(arg);
       if (path === undefined || held.has(path)) continue;
+      // An ignore file rg reads there or above that is a link to a secret: rg prints each line it can't read as a glob.
+      if (recursive!.ignores) {
+        for (let dir = path; ; dir = dir.slice(0, dir.lastIndexOf('/')) || '/') {
+          const base = dir === '/' ? '' : dir;
+          if (['.ignore', '.rgignore', '.gitignore'].some((name) => this.leadsToSecret(`${base}/${name}`))) held.add(path);
+          if (dir === '/') break;
+        }
+      }
       // An ignore file's `!.env` lets rg read the hidden file it names.
       const hidden = recursive!.hidden || (!!recursive!.ignores && this.mayWhitelist(path, family, ctx, call));
       if (this.listingHolds(path, hidden, recursive!.include, family, ctx, call, !!recursive!.ignores)) held.add(path);
@@ -4158,7 +4187,10 @@ class Walker {
         if (included !== undefined) add(included, depth + 1);
       }
     };
-    const home = call.home === undefined ? [] : [`${call.home}/.gitconfig`, `${call.home}/.config/git/config`];
+    const home = [
+      ...(call.home === undefined ? [] : [`${call.home}/.gitconfig`]),
+      ...(configHome(call) === undefined ? [] : [`${configHome(call)}/git/config`]),
+    ];
     for (const path of [`${cwd === '/' ? '' : cwd}/.git/config`, ...home]) add(path, 0);
     return family;
   }
@@ -4255,7 +4287,7 @@ class Walker {
       const names = files.readDirectory(dir);
       if (names === undefined || (names !== null && this.dirWhitelists(dir, names, ctx))) return true;
     }
-    const excludes = call.home?.startsWith('/') ? [`${call.home}/.config/git/ignore`] : [];
+    const excludes = configHome(call)?.startsWith('/') ? [`${configHome(call)}/git/ignore`] : [];
     for (const config of family) {
       const text = files.readFile(config);
       if (typeof text !== 'string') continue;
@@ -4276,7 +4308,17 @@ class Walker {
       (name) => names.includes(name) || this.changed(at(name), ctx, 'contents') === true,
     );
     if (names.includes('.git')) here.push('.git/info/exclude');
-    return here.some((name) => this.whitelists(at(name), ctx));
+    if (here.some((name) => this.whitelists(at(name), ctx))) return true;
+    // A worktree's `.git` is a file that names its git directory, whose `commondir` names where the excludes are.
+    const pointer = names.includes('.git') ? this.files!.readFile(at('.git')) : null;
+    if (pointer === null) return false;
+    const gitDir = /^gitdir:[ \t]*(.+?)[ \t\r]*$/m.exec(pointer ?? '')?.[1];
+    const led = gitDir === undefined ? undefined : this.openedPath(dir, gitDir);
+    if (led === undefined) return true;
+    const common = this.files!.readFile(`${led}/commondir`);
+    if (common === undefined) return true;
+    const shared = common === null ? led : this.openedPath(led, common.trim());
+    return shared === undefined || this.whitelists(`${shared}/info/exclude`, ctx);
   }
 
   /** Whether an ignore file may let in what it would skip: a `!` line, contents not known, or ones the script may have written. */
@@ -5394,6 +5436,15 @@ class Walker {
       this.finding(ctx, 'dynamic-script', `${variable} is set to code only known at run time`, call.span);
     } else if (sensitive.test(variable)) {
       this.finding(ctx, 'sensitive-variable', `Setting ${variable} changes what runs or how`, call.span);
+    } else if (/^(LC_ALL|LC_CTYPE|LANG)$/.test(variable) && !(value.kind === 'static' && plainCharset.test(value.value))) {
+      // In BIG5, Shift JIS or GBK a character's second byte may be a backslash or a quote: Bash, which reads code a
+      // character at a time, then ends a string where the parser doesn't (`LC_ALL=zh_TW.BIG5`, then `echo "両\"; x; #"`).
+      this.finding(
+        ctx,
+        'sensitive-variable',
+        `Setting ${variable} to a locale that may not be UTF-8 changes how Bash reads code`,
+        call.span,
+      );
     }
     // A command's temporary environment takes no case attribute (`declare -u x; x=ab eval 'echo $x'` prints `ab`), nor
     // what a function it calls assigns to one of them, but what a builtin keeps of it does (`x=ab export x`): either
@@ -5766,6 +5817,16 @@ class Walker {
     // A directory that holds credentials (`~/.ssh`, `~/.config`) is read whole by a program that reads it recursively:
     // as written, resolved or where it really is. Where the working directory isn't known, `.` may be HOME.
     const directory = (arg: Arg) => {
+      // A directory by a pattern, or by a loop's variable over several words: any of them it may name.
+      if (arg.kind === 'dynamic' && arg.reason === 'glob' && arg.pattern !== undefined && recursiveRead(program, parsed)) {
+        return [arg.pattern, ...arg.pattern.split(/[ \t\n]+/)].some((each) => {
+          const resolved = resolvePath(call.cwd, each, call.home);
+          return (
+            secretDirectories(each, call.dots).length > 0 ||
+            [each, resolved].some((path) => path !== undefined && (secretDirectory(path) || holdsHome(path, call.cwd, call.home)))
+          );
+        });
+      }
       if (arg.kind !== 'static') return false;
       if (call.cwd === undefined && /^\.{1,2}(\/\.{0,2})*\/?$/.test(arg.value)) return true;
       const resolved = resolvePath(call.cwd, arg.value, call.home);
@@ -7154,6 +7215,25 @@ function signalName(signal: string): string {
 }
 
 /** What `~` stands for: `$HOME` when it's known and absolute. */
+/** Locales whose every character past ASCII is made of bytes past ASCII: none, the C locale, and any in UTF-8. */
+const plainCharset = /^(|C|POSIX|[\w@-]*\.utf-?8(@\w+)?)$/i;
+
+/** Whether a loop's word names a directory that holds secrets, which a command in the loop may read whole (`grep -r x "$d"`). */
+function heldDirectory(word: string, state: State): boolean {
+  const resolved = resolvePath(state.cwd, word, homeOf(state));
+  return [word, resolved].some((path) => path !== undefined && (secretDirectory(path) || holdsHome(path, state.cwd, homeOf(state))));
+}
+
+function xdgOf(state: State): { xdg?: string } {
+  const xdg = state.vars.get('XDG_CONFIG_HOME');
+  return xdg?.kind === 'static' && xdg.value.startsWith('/') ? { xdg: xdg.value } : {};
+}
+
+/** The directory tools keep the user's configuration in: `$XDG_CONFIG_HOME`, or `~/.config`. */
+function configHome(call: Call): string | undefined {
+  return call.xdg ?? (call.home === undefined ? undefined : `${call.home}/.config`);
+}
+
 function homeOf(state: State): string | undefined {
   const home = state.vars.get('HOME');
   return home?.kind === 'static' && home.value.startsWith('/') ? home.value : undefined;

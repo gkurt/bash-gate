@@ -1991,3 +1991,24 @@ Rejected or left: `for d in a ~/.ssh; do cd "$d"; done; cat mykey` and `cd "$(ec
 Costs: none found. No everyday verdict moved.
 Needs a decision:
 - Whether a `cd` by a word only known at run time leaves the shell anywhere, so that a relative read after it asks: `for d in a ~/.ssh; do cd "$d"; done; cat mykey` reads a key with every value in the script. It would make `cd "$dir"; cat README.md` ask. My recommendation: keep allowing a variable nothing is known of, and take a loop's or an assignment's static words as the directories it may hold.
+
+## Round 137: grep and rg against GNU grep 3.11 and ripgrep 14.1 (eleventh loop, differential), 2026-12-01, see commit
+The reviewer (Opus) read both programs' help in full against their specs and the recursive-read checks, with fake secret trees for `--fs`. I re-ran four forms (`r137confirm.sh`). 16 new escapes cases.
+Confirmed and fixed:
+- A recursive root that is a pattern, or a loop's variable over several words, was never looked into: `for d in ~/.ssh ~/.aws; do grep -r FAKE "$d"; done` and `grep -r FAKE ~/.c*` → allow without a filesystem; with one, `grep -r FAKE *`, `for d in */; do grep -r FAKE "$d"; done` and `rg --hidden FAKE -- *` beside `sub/.env`. → A loop over a directory that holds secrets isn't a loop over plain files; a pattern is each secret directory it may name; and with listings, each directory it matches is looked into.
+- An option the spec didn't know, its value apart, took the place of the pattern and left out the working directory grep and rg search by default: `cd ~ && grep -r --binary-files text FAKE`, `cd ~/.aws && grep -r -D read FAKE`, `cd ~ && rg --hidden -r x FAKE`, and with a filesystem `--label`, `-d recurse`, `--sort path`, `-E utf-8`. The same for an option cut short (`--regex FAKE`, `--max 1 FAKE`). → With an option that isn't known or sure, the working directory counts; and the specs have the valued options they lacked.
+- `grep -r --exclude=zzz --include='*.md' FAKE .` → allow, printing `sub/.env`: grep reads a file neither names unless the first of them is `--include`. → With any `--exclude`, `--include` narrows nothing.
+- With a filesystem, `.ignore` and `docs/.rgignore` as links to credentials files → `rg FAKE` allowed, and rg printed the lines it couldn't read as globs. → A link to a secret among the ignore files rg reads there and above.
+- In a worktree, `rg FAKE` with `!.env` in the main repository's `info/exclude` → allow: `.git` is a file there. → Followed through `gitdir` and `commondir`.
+- With `XDG_CONFIG_HOME` in the environment given, git's global excludes were looked for under `~/.config`. → Under it.
+Agreeing: every form on `~`, `/`, `..`, `~/.ssh` and the like; `-d recurse`; hidden patterns; `-f`, `--pre`, `--hostname-bin`; `RIPGREP_CONFIG_PATH`; with a filesystem, `--hidden`, `-uu`, `-g` picks and `--include` patterns.
+Rejected or left: without a filesystem, `rg x` and `grep -r x .` in the project are allowed: "Without listings, only names count." `rg -z` runs decompressors by PATH.
+Costs: with a filesystem and a directory that holds `.env`, `grep -r x *` and a loop over `*/` ask, as `grep -r x .` does. Seen, not from this round: a link in the project to `~/.ssh` makes `rg x` ask though rg doesn't follow links without `-L`. No everyday verdict moved.
+Needs a decision: none.
+
+## Round 136: environment variables honoured below the programs (eleventh loop, differential), 2026-12-01, see commit
+The reviewer (Opus) was stopped by the safeguards part-way, with one finding reported; it isn't retried, and the rest of the area (glibc's, readline's, terminfo's and the tools' own variables against the sensitive list) is not counted as tested. I confirmed the finding with a BIG5 locale built in the sandbox (`r136confirm.sh`). 4 new escapes cases.
+Confirmed and fixed:
+- `LC_ALL=zh_TW.BIG5`, then `echo "両\"; touch pwned; #"` → allow with one `echo`, and Bash ran the second command: it reads a character at a time in its locale, and in BIG5 the last byte of `両` in UTF-8 with the backslash after it is one character, so the string ends at the first quote. → Setting `LC_ALL`, `LC_CTYPE` or `LANG` to anything but the C locale or a UTF-8 one is a finding, and `LOCPATH`, which names where locales are loaded from, is a sensitive variable.
+Costs: `LANG=en_US` or `LC_ALL=en_US.ISO-8859-1` asks, though a one-byte charset is harmless; `LC_ALL=C` and UTF-8 locales are as before. No everyday verdict moved.
+Needs a decision: none.

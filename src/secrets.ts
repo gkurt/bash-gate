@@ -199,6 +199,8 @@ export function secretDirectories(pattern: string, dots = false): string[] {
   const found = new Set<string>();
   for (const example of examples) {
     const dirs = example.slice(0, -1);
+    // The system's (`etc/ssl/private`, `proc`) are from the root: a pattern elsewhere names a directory of its own.
+    if (!dirs[0]?.startsWith('.') && !pattern.startsWith('/')) continue;
     for (let size = 1; size <= Math.min(dirs.length, parts.length); size++) {
       const tail = parts.slice(-size);
       if (dirs.slice(0, size).every((dir, i) => dir !== '*' && globPart(tail[i]!, dots).test(dir)))
