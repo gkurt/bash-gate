@@ -2054,3 +2054,10 @@ Confirmed and fixed:
 Agreeing (Bun): every write through a link that's there, by redirections, `touch`, `tee`, `truncate`, `mkdir`, `cp` and `mv` in all their options, `dd`, `sort -o`; links the script makes itself, by `ln`, `cp -s/-l/-a`, `mv` of a relative link, in substitutions, traps and functions, and after git commands that rewrite the tree.
 Costs: `mv a notes` and `cp --remove-destination a notes` replace the link and ask as a write through it; `touch -h`; `ln` is allowed by no rule.
 Not modelled: a hard link already there to a file outside (the interface has no link count). Not reached: a `.git` file pointing at a directory in the project, whose hooks no `.git` glob matches.
+
+## Round 139: find, xargs, sed and awk against findutils 4.9, sed 4.9 and gawk 5.2 (twelfth loop), 2026-12-01
+The reviewer (Opus) ran about 140 static cases and three real or traced scripts. Nothing found: no allow that wrote, deleted, ran or read more than reported.
+Agreeing: each of find's primaries that takes a word really takes the next one (`-fprint` after it made no file), `-D`, `-files0-from`, `-ok`, `-execdir`; xargs's clusters (`-0rI{}`, `-ix`, `-l1`, `-eFOO`), long options by their start, `--process-slot-var` naming a variable that runs code, words appended from input that may be options; sed's `-i` in a cluster and after the files, `w`, `e`, `r` in blocks and after `-s`, a label holding `#`; gawk's options the spec doesn't know as `exec:arbitrary`.
+Needs a decision (each turns asks into allows):
+- awk: a `|` in a regex or a string (`awk '/foo|bar/' f`, `FS="|"`), an `@` in a string, and a `>` comparison after a `print` in another rule ask. My recommendation: read strings and regexes in `scanAwk` before looking for the three.
+- sed: `s/[^/]*$//` (a delimiter in a bracket) and `1i header`, `/x/a after` ask without `-i`. My recommendation: follow both.
