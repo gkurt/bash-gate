@@ -1831,3 +1831,21 @@ Agreeing: `$\`+newline in every other position, continuations inside `${…}`, n
 Rejected or left (too strict, kept): `"${u:-\`cat .env\`}"` and a few brace words Bash leaves alone ask.
 Costs: a `$` at the end of a continued line inside single quotes asks (a sed or awk script written that way); `a &&\`+newline+`(b)` with no space before the `(` asks. No everyday verdict moved.
 Needs a decision: none.
+
+## Round 126: the code the ninth loop added (tenth loop, differential), 2026-11-30, see commit
+The reviewer (Opus) read the five commits and attacked each change against git 2.54, gawk 5, curl 8.5, cargo and bun, under `recommended` and under a policy of one deny rule on writes. I re-ran the descriptor, cargo, curl and gawk forms (`r123confirm.sh`, `r126confirm.sh`, `r126confirm2.sh`). 3 new escapes cases and 11 match.test rows. The fix is a60f8d1; this entry and the changelog's are in the commit after it.
+Confirmed and fixed, allowed under `recommended`:
+- `cat /dev/fd/3/environ 3< /proc/self` (also `grep -a`, `head -c`) → allow, printing the environment: round 116's check wanted a directory under `/proc` or a `..`. → `environ` under any name in `/proc` or `/dev`.
+- A here-document's `$\`+newline+`FAKE_TOKEN` → allow: fixed with round 123.
+- A workspace root above written `["workspac\u0065"]` → `cargo build` allowed, and a build script from outside ran (I checked `workspace_root` with `cargo metadata`). → A manifest with a `\u`, `\U` or `\x` escape may have the key.
+Confirmed and fixed, under a policy of one's own:
+- `curl -O 'file:///…/{a,.mcp.json}'` and `…/.mcp.jso[n-n]` named the pattern, and curl wrote each file; `curl -O --url URL` named none. → A URL with a list or range is only known at run time (but with `--globoff`), and `--url` counts.
+- `git clone '/…/ .claude'` named ` .claude`, and git made `.claude`; `--bare` makes `<name>.git`. → A name with blanks or control characters is only known at run time, and `--bare` and `--mirror` add `.git`.
+- `gawk -f inplace.awk -f p.awk F` and `gawk --load=inplace '…' F` had no write. → Both spellings.
+- `awk "$o" '{print "x"}' F` with `-iinplace` in `$o` was allowed under a rule on writes. → awk is read as find is there.
+- (Not run, no server) `wget -i urls.txt`, `wget -r`, and a URL with a query named the wrong file or none. → A write only known at run time.
+Agreeing: every program's directory option, the abbreviation rule against each spec's real options, colons in revisions, awk's words after its program, allow rules by first operands through every wrapper.
+Rejected or left: a pathspec after `-C` with `--work-tree` is placed under `-C` (it asks either way).
+Costs: `curl -O` of a URL with braces or brackets and `wget` of a URL with a query ask where a rule on writes applies; `cargo` asks under a manifest above that has a `\u` escape anywhere. No everyday verdict moved.
+Needs a decision:
+- More secret names the reviewer listed, all allowed in `echo $X` today: `MONGODB_URI`, `DATABASE_URI`, `REDIS_URL`, `POSTGRES_URL`, `SLACK_WEBHOOK`, `GCP_SA_KEY_JSON`, `SIGNING_KEY_PEM`, `PRIVATE_KEY_HEX`, `AUTH_COOKIE`. My recommendation: add a word `URI` or `URL` after a database's name, `WEBHOOK` alone, `KEY_<encoding>` and `COOKIE`, as one change.
