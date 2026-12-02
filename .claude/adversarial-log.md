@@ -2234,3 +2234,18 @@ Confirmed and fixed:
 Not fixed: from a working directory that is a symlink to a subdirectory (`links/ordsub` → `ord/sub`), `cat ~+/../tok.cfg`, `cat "$PWD/../tok.cfg"` and `cat ../*.cfg` are allow and print the token: `..` is folded by the text there, and the kernel goes up from the link's target. `cat ../tok.cfg` asks.
 Agreeing: forty spellings of a write into an ordinary repository's include or linked hooks; `gitProject` on hooks through links, `core.fsmonitor`, aliases, `core.pager`, `diff.external` from the root, a subdirectory and through links.
 Costs: none: `echo x > notes.txt`, `mkdir -p build && cp file.txt build/`, `git status`, `git add -A`, `git commit -m x`, `git log --oneline`, `git diff` give the same verdicts before and after in every fixture (compared on a copy from before the fix).
+
+## Run V: the generated tests and sweeps at nightly counts (thirteenth loop), 2026-12-02, on bc708aa
+`BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000 PROPERTY_RUNS=20000 METAMORPHIC_RUNS=20000`: 3143 pass, 0 fail (574 s). Sweeps: aliases 30000 (seed 22319), words 50000 (seed 5645), state 10000 (seed 31895): 0 mismatches, 0 uncovered. The same on 9e35386, mid-loop (seeds 4243, 11300, 4828): clean.
+
+## Summary: rounds 147–154 and run V (thirteenth loop), 2026-12-02
+Eight rounds, every one with confirmed allows, nine commits: b93864d (150), 286cd64 (147), 331b31b (149), 9e35386 (148), dff0ecb (151), cfe6a76 (154), f6b2fca (153), bc708aa (152). Five of the eight were second looks at code one or two loops old, and each found the new code wrong: the awk reader twice (147, 153), the second walk of substitutions (149, then 151 on 149's own fix), and the git-directory write check (148, then 152 on 148's own `gitDirectories`).
+- 150: an extglob group is read as Bash reads it.
+- 147, 153: awk's `/` after `$`, a class in a bracket, `case`, `length`, `getline`, mawk's blanks; a `print` continued over a line.
+- 149, 151: a word that assigns (`${c:=rm}`) is seen by the substitutions in the command's assignments and redirections, and the redirections don't see its temporary assignments.
+- 148, 152: a write into git's config, hooks or directory through a symlink, from a subdirectory, with any `HEAD` git takes, a `.git` file read as written, a rejected `.git`, a bare repository, submodules.
+- 154: secrets by the filesystem after a `cd` that may fail, and in a directory just copied or moved.
+Costs taken: a hand-made snapshot must answer a `HEAD`'s real path (one test's snapshot); awk programs with `($1) / 2`, `i++ / 2`, `case /`, `length /` are searched as written. No everyday verdict moved.
+Not fixed, to look at next: reads through `..` from a working directory that is a symlink to a subdirectory (152); a relative read from a directory entered by a pattern, and globs into what `tar -x` or `unzip` made (154); `git h log` with `alias.h=help` asking for the wrong reason (148).
+Needs a decision, new: none. Again: round 144's `core.hooksPath` directory writes (148 met it), round 87's tracked secret in `git diff --cached` (154 met it).
+Still open from before: the twelfth loop's (140, 141, 144, 145), the eleventh's (131, 132, 133, 134, 135, 138), and rounds 87; 93, 100 and 121; 99; 114 and 127; 118; 122; 128; 130.
