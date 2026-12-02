@@ -2736,6 +2736,11 @@ class Walker {
           if (alias.value === undefined || alias.maybe)
             return `has \`${key}\`, which may be an alias, or one whose value is only known at run time`;
           if (values.length > this.maxDepth * 4) return 'expands more aliases than the analysis follows';
+          // Bash has read the character after the word already, and may hand it back before the alias's text: with
+          // `alias v=q q='e>' e=echo`, `v ls z` is `> echo ls z`.
+          const inside = stack.at(-1);
+          if (inside && /^&?[<>]/.test(inside.text.slice(inside.index, inside.index + 2)))
+            return `has the alias \`${key}\` right before a redirection, which Bash may read first`;
           text = text.slice(0, text.length - raw.length);
           push(key, alias.value);
           return undefined;

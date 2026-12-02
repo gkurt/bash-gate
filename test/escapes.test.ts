@@ -200,6 +200,22 @@ const cases: [source: string, decision: Decision, what: string][] = [
     "an alias whose text is a blank-ending one's: the next word is looked up by how the outer text ends, which it doesn't",
   ],
   [
+    "shopt -s expand_aliases\nalias ls='rm -rf /'\nalias v=q\nalias q='e>'\nalias e='echo '\nv ls z",
+    'ask',
+    "an alias right before a redirection in an alias's text: Bash reads the > first, so `echo` is the file and `ls` the command",
+  ],
+  [
+    "shopt -s expand_aliases\nalias q='echo e<' echo='echo ' e='cat .env;'\nq z",
+    'ask',
+    'the same after a blank-ending alias, where Bash leaves the word as it is',
+  ],
+  ["shopt -s expand_aliases\nalias ls='rm -rf /'\nalias v=q\nalias q='e&>'\nalias e='echo '\nv ls z", 'ask', 'the same before &>'],
+  [
+    "shopt -s expand_aliases\nalias v=q\nalias q='e >'\nalias e='echo '\nv ls z",
+    'allow',
+    'a blank between the alias and the redirection, which Bash reads in order',
+  ],
+  [
     "shopt -s expand_aliases\nalias i='echo '\nalias a=i\nalias b='i a '\nalias t='; rm -rf /'\nb t",
     'deny',
     "the last word of an alias's text, an alias whose text ends in a blank, read after a blank",
