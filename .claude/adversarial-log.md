@@ -2168,3 +2168,10 @@ Confirmed and fixed:
 - Where `awkCode` gave up, the redirect check still read the raw text for statements, and a `;` or `(` in a string moved them: `x = (4) / 2; print ";" > "/tmp/out"`. With no reading, a `>` anywhere after a `print` counts, as before daa2bf0.
 Agreeing: sed's bracket carry-on with every delimiter tried, `y`, `s` flags `w` and `e` after a bracket, and the text of `a`, `i`, `c` on one line and continued.
 Costs: `($1) / 2` and `i++ / 2` are searched as written, so a `|` or `>` in a string after one asks. Fixed in passing: `sed -e '$a\'` (no text) asked since daa2bf0 and is allow again.
+
+## Round 149: the order Bash expands a command's parts in, against Bash 5.2 (thirteenth loop), 2026-12-02, see commit
+The reviewer (Opus) went after round 146's fix: what a substitution sees when another part of the same command assigns. 5 new escapes cases, 1 script in `test/scripts.ts`.
+Confirmed and fixed:
+- Bash expands the words, then each assignment in turn, then the redirections. The walk read every substitution once, first, with the state before the command, and round 146 read again only the assignments after the first and an assignment-only command's redirections. So a word that assigns was missed by a substitution written before it: `c=; x=$($c ls) true ${c:=rm}` ran `rm ls` with `$c` taken for nothing, allow. Also in a here-string (`true <<< "$($c ls)" ${c:=rm}`), a here-document's body, a redirection before an assignment that assigns another (`<<< "$($c ls)" x=${c:=rm} true`), a secret's name (`x=$(cat ./$f >&2) true ${f:=.env}`) and a path (`${d:=..}`). → When the first walk changed a variable, each assignment's substitutions and a named command's redirections are walked again with the later state.
+Agreeing: assignments in arithmetic (`$((c=1))`) in a word, which were dynamic already; a function's or alias's body; `declare x=$(…)`, whose substitution is a word.
+Costs: none found. The second walk happens only when a word assigns, and then reports an invocation twice; the four `rm` cases are ask, not deny, since `${c:=rm}` leaves `c` not known for certain.

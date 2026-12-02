@@ -2255,7 +2255,12 @@ class Walker {
     const command = rejoined(parsed);
     // A substitution that read a secret puts it in this command's words (`echo "$(cat .env)"`, `x=$(cat .env)`).
     const seen = this.analysis.invocations.length;
+    const held = new Map(state.vars);
     this.substitutions([command], state, outer);
+    // Bash expands the words first, then each assignment, then the redirections: a variable a word assigns
+    // (`${c:=rm}`) is seen by a substitution in an assignment or a redirection, wherever that is in the text. Those
+    // are walked again below with what the walk above assigned.
+    const assigning = state.vars.size !== held.size || [...state.vars].some(([name, value]) => held.get(name) !== value);
     const substituted = this.readSecretSince(seen);
     const ctx = { ...outer, captured: captures(outer, command.redirects) };
     const lookup = lookupIn(state);
@@ -2292,7 +2297,7 @@ class Walker {
     for (const [index, assignment] of assignments.entries()) {
       // Bash makes each assignment before it expands the next: in `c=rm x=$($c f)`, the substitution runs `rm`. Walked
       // above with the values from before, it's walked again with these.
-      if (index > 0) this.substitutions([assignment], state, outer);
+      if (index > 0 || assigning) this.substitutions([assignment], state, outer);
       // Alone, an assignment to a read-only variable is an error that skips the rest of the line.
       if (argv.length === 0 && state.frozen.has(assignment.name)) this.mayAbort(state);
       const value = tildeExpanded(
@@ -2316,6 +2321,7 @@ class Walker {
       this.between(state, ctx);
     }
     // With no command, Bash assigns first and then redirects, with the new values (`x=/tmp >$x/f`).
+    if (argv.length > 0 && assigning) this.substitutions(command.redirects, state, outer);
     if (argv.length === 0 && assignments.length > 0) {
       this.substitutions(command.redirects, state, outer);
       const after = redirections(command.redirects, lookupIn(state), this.outputsRead);
