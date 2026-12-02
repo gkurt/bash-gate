@@ -32,7 +32,12 @@ const paper = tegami({
         // second time (0.20.0 -> 0.21.0).
         create() {
           const version = this.graph.get('npm:bash-gate')?.version;
-          return { title: version ? `chore: release v${version}` : 'chore: release' };
+          // GitHub refuses a body over 65536 characters, which the default one (every changelog in full) passes
+          // after a long stretch between releases. The diff of CHANGELOG.md has them all.
+          return {
+            title: version ? `chore: release v${version}` : 'chore: release',
+            body: 'Merging this publishes the package. The changes are in the diff of `CHANGELOG.md`.',
+          };
         },
       },
     }),
