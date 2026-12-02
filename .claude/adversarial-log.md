@@ -2272,3 +2272,19 @@ Moves: `git st` and the like from ask to allow where the alias is for an allowed
 
 ## Run X: the generated tests and sweeps at nightly counts, before a release, 2026-12-02, on f8e5582
 `BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000 PROPERTY_RUNS=20000 METAMORPHIC_RUNS=20000`: 3150 pass, 0 fail (587 s). Sweeps: aliases 30000 (seed 27802), words 50000 (seed 20120), state 10000 (seed 17903): 0 mismatches, 0 uncovered; one alias case predicted more than ran, which is counted apart. `bun run build` and loading `dist/index.js` in Node: fine.
+
+## Update 157: unbash 6.0.5, 2026-12-02, see commit
+Asked by the user. 6.0.4 and 6.0.5 read operators and keywords joined across a backslash-newline as Bash does, and a process substitution after `&>` no longer fails to parse. Ten cases in those areas agree with Bash 5.2; no verdict moved between 6.0.3 and 6.0.5 in the cases compared or in the tests. The analysis's own findings for a continuation between two operator characters stay: dropping them would turn asks into allows. Full suite in WSL: 3150 pass.
+
+## Fix 158: an alias right before a redirection in an alias's text, 2026-12-02, see commit
+No reviewer: found by the mutated scripts at nightly counts on the 6.0.5 working tree (seed 1270922620, path `3365:24:28:24:36`), and the same on 6.0.3, so not the parser's. Run in Bash 5.2 in WSL (`unbash/cases5.txt` to `cases9.txt`, 40 cases).
+Confirmed and fixed:
+- `alias ls=cat v=q q='e>' e='env '`, `v ls z`: Bash runs `cat z > env`; the analysis read `env z > ls` and allowed it. Bash has read the `>` when it looks `e` up, and hands it back before `e`'s text, so the first word of that text is the file and the word after is the command, looked up as one. Through a chain of two aliases or more to the text with `e>`; also `e<`, and four deep.
+- `alias q='echo e>' echo='echo ' e='hi '`, `q ls z`, with no chain: Bash leaves `e` as it is (`echo e z > ls`); the analysis read `echo hi z`.
+- `q='e&>'` in a chain: Bash runs `echo z &> ls`; the analysis took `ls` for a word looked up after the blank.
+An alias found in an alias's text directly before `<`, `>` or `&>` is now an `unknown-alias` finding. 4 new cases in `test/escapes.test.ts`.
+Agreeing, before and after: a blank between the two (`e >`, `e &>`, `e 2>`), the same written in the command itself (`v> ls z`), `e|`, `e&`, `e&&`, `e;`, `e` before a newline, a word between (`e a>`), and a text ending in `> ` or reached from a blank-ending one, where Bash does look the file's name up.
+Costs: an alias glued to a redirection inside another alias's text (`alias l='ls>out'` with `ls` an alias) asks where it was allowed. No everyday verdict moved.
+
+## Run Y: the generated tests and sweeps at nightly counts, on unbash 6.0.5 with fix 158, 2026-12-02
+`BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000 PROPERTY_RUNS=20000 METAMORPHIC_RUNS=20000`: 3154 pass, 0 fail (596 s). Sweeps: aliases 30000 (seed 19472), words 50000 (seed 18085), state 10000 (seed 3490): 0 mismatches, 0 uncovered; two alias cases predicted more than ran. The run before the fix, on 6.0.5 alone: 3149 pass, 1 fail (fix 158's case); sweeps clean (seeds 22295, 1951, 20201).
