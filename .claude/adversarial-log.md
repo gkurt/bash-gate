@@ -2188,3 +2188,11 @@ Agreeing: every spelling of a write into a named git directory with a standard `
 Costs: a hand-made snapshot that answers a `HEAD` file as absent must answer its real path too (one test's snapshot gained two entries); with `checkAsync` both are fetched. The reviewer's everyday writes (`echo x > notes.txt`, `cp -r x out`, `mv`, `tee`, `mkdir -p build && cp …`) are allow in every fixture, before and after.
 Not fixed, noted: `git h log` with `alias.h=help`, and `git hepl log` with `help.autocorrect`, ask through an unknown subcommand and not as the manual; `git log -p --help` asks though git prints usage.
 Needs a decision (round 144's, again): `core.hooksPath=tools/hooks`, then `cp pay.sh tools/hooks/post-index-change` is allow.
+
+## Round 151: round 149's second walk, against Bash 5.2 (thirteenth loop), 2026-12-02, see commit
+The reviewer (Opus) reported and was then stopped by the model's safeguards; not retried. 4 new escapes cases, 1 script in `test/scripts.ts`.
+Confirmed and fixed:
+- Round 149 walked a named command's redirections again after its prefix assignments were in `state.vars`. Bash's redirections never see the temporary environment (`x=a true > $x.out` makes `.out`; the same with `/bin/echo`, `eval :`, `exec`, `command`, `:` and at a function's call). A harmless temporary value hid what a word assigned: `c=; c=echo true <<< "$($c echo m1)" ${c:=touch}` → allow reporting `echo`, and Bash ran `touch echo m1` (the tracer: covered=false). Also in a here-document's body, with `ls`, naming a secret (`f=; f=x.txt true <<< "$(cat ./$f >&2)" ${f:=.env}` printed it) and a path into `.git/hooks`. → The second walk of the redirections is made before the temporary assignments.
+Agreeing: special variables as a command's name; arithmetic and nested `${…:=…}` in words; compound commands' redirections, walked before the body; a function definition's redirections, which do see the temporary values; pipelines, subshells, `&`, `coproc` and `lastpipe`.
+Not tried by the reviewer: `select`; `${x@P}` and `${!p}` holding `:=`; `BASH_ENV` set by `:=` before a child shell.
+Costs: none found.

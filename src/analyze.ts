@@ -2310,6 +2310,8 @@ class Walker {
       // `dotglob`, or a GLOBIGNORE that turns it on: a wildcard matches a leading dot.
       ...(option(state, 'dotglob') !== false || globIgnored(state) ? { dots: true } : {}),
     };
+    // A command's redirections see what its words assigned, and never its temporary environment (`x=a cmd >$x.out`).
+    if (argv.length > 0 && assigning) this.substitutions(command.redirects, state, outer);
     const before = new Map(assignments.map(({ name }) => [name, state.vars.get(name)]));
     // Before a command, they're its temporary environment: a function or builtin sees them as variables, and a local
     // of the same name starts with the value (see `Context.temporary`).
@@ -2341,7 +2343,6 @@ class Walker {
       this.between(state, ctx);
     }
     // With no command, Bash assigns first and then redirects, with the new values (`x=/tmp >$x/f`).
-    if (argv.length > 0 && assigning) this.substitutions(command.redirects, state, outer);
     if (argv.length === 0 && assignments.length > 0) {
       this.substitutions(command.redirects, state, outer);
       const after = redirections(command.redirects, lookupIn(state), this.outputsRead);
