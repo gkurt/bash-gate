@@ -117,12 +117,14 @@ for (let i = 0; i < count; i++) {
       : p[0] === '?'
         ? exact(p.slice(1), r) || (r.length > 0 && exact(p, r.slice(1)))
         : r[0] === p[0] && exact(p.slice(1), r.slice(1));
-  const fits = (p: string[], r: string[]) => exact(p, r) || (timed.has(r) && r.some((_, k) => k > 0 && exact(p, r.slice(k))));
+  // The most of its words a prediction fits is the one: `time d echo a` is `d echo a` before it is `a`.
+  const fits = (p: string[], r: string[], k: number) => exact(p, r.slice(k));
   // Every command that ran was predicted. One predicted that didn't run (past a `||` the analysis can't decide) is
   // counted apart: it isn't missed.
   const left = [...predicted];
   const covered = real.every((r) => {
-    const k = left.findIndex((p) => fits(p, r));
+    const starts = timed.has(r) ? r.map((_, at) => at) : [0];
+    const k = starts.map((at) => left.findIndex((p) => fits(p, r, at))).find((at) => at !== -1) ?? -1;
     if (k === -1) return false;
     left.splice(k, 1);
     return true;
