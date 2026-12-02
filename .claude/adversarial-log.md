@@ -2158,3 +2158,13 @@ Confirmed and fixed:
 Agreeing: `${…}` in double quotes with every quoting of `}`; `$'…'` and `$"…"`; `case`, comments and here-documents in `$(…)` and `<(…)` outside a group; nested backquotes; brace expansion; `#` in words; arithmetic and subscripts; `[[ =~ ]]` in every case tried.
 Not tried by the reviewer: `(( … $(case …) ))`, `a[$(case …)]=1`, a here-document inside `${…}`.
 Costs: an extglob group with a substitution or a quoted expansion in it asks (`@($(ls)|x)`).
+
+## Round 147: the awk and sed readers of the decided round, against gawk 5.2 and sed 4.9 (thirteenth loop), 2026-12-02, see commit
+The reviewer (Opus) went after `awkCode`, `awkRedirects` and sed's bracket and text reading, all new in daa2bf0. 10 new escapes cases. All four findings are regressions of that commit: each was an ask before it.
+Confirmed and fixed:
+- A class in a bracket expression ended the bracket at its `]`, so a `/` after it closed the expression early and the rest was read inside-out: `awk 'BEGIN { if (/[[:alpha:]/]x,/) x = 1; system("id") ; y = /a/ }'` was allow. The bracket loop now steps over `[:…:]`, `[.….]` and `[=…=]`, and a `/`, a line break or a backslash in a bracket leaves the program searched as written.
+- `$` counted as an operand, so the `/` after it divided: `x = $/"/; system("id") } # "` hid the call in a string that wasn't one. Also with `ENVIRON`. `$` wants an operand, so an expression starts there.
+- A `print` statement was ended at every line break, but awk carries on after `,`, `&&`, `||`, `?`, `:`, and a comment hides which: `print "a",` then `"b" > "/tmp/out"` wrote the file. A line with `#` or ending in one of those no longer ends the statement.
+- Where `awkCode` gave up, the redirect check still read the raw text for statements, and a `;` or `(` in a string moved them: `x = (4) / 2; print ";" > "/tmp/out"`. With no reading, a `>` anywhere after a `print` counts, as before daa2bf0.
+Agreeing: sed's bracket carry-on with every delimiter tried, `y`, `s` flags `w` and `e` after a bracket, and the text of `a`, `i`, `c` on one line and continued.
+Costs: `($1) / 2` and `i++ / 2` are searched as written, so a `|` or `>` in a string after one asks. Fixed in passing: `sed -e '$a\'` (no text) asked since daa2bf0 and is allow again.

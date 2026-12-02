@@ -5037,7 +5037,9 @@ function scanSed(script: string): SedScript | undefined {
         const text = line();
         if (!text.endsWith('\\')) return true;
         // `\\` at a line's end is a backslash of the text to some seds and a continued line to others.
-        if (text.endsWith('\\\\') || i >= script.length) return false;
+        if (text.endsWith('\\\\')) return false;
+        // `$a\` and nothing more: no text, and nothing after it to read.
+        if (i >= script.length) return true;
         i++;
       }
     }
@@ -5080,11 +5082,15 @@ function scanSed(script: string): SedScript | undefined {
  * it finds more than is there and never less. A line continuation could split a token, so one counts as code unseen.
  */
 function scanAwk(text: string, parsed: Parsed): void {
-  const code = awkCode(text) ?? text;
+  const read = awkCode(text);
+  const code = read ?? text;
   if (/system|getline|@/.test(code) || /\\\r?\n/.test(text) || code.replaceAll('||', '').includes('|'))
     parsed.effects.add('exec:arbitrary');
   if (/ENVIRON|SYMTAB|PROCINFO|ARGV|ARGC/.test(code)) parsed.effects.add('secrets:read');
-  if (!awkRedirects(code)) return;
+  // Read as written, a string may hold what ends a statement or opens a parenthesis: any `>` after a `print` counts.
+  const print = text.indexOf('print');
+  const redirects = read === undefined ? print !== -1 && />(?!=)/.test(text.slice(print)) : awkRedirects(read);
+  if (!redirects) return;
   parsed.writes.push(dynamicArg('awk output', 'variable', false, ''));
   parsed.effects.add('fs:write');
 }
@@ -5094,9 +5100,10 @@ const awkBeforeOperand = /(^|[^\w$])(print|printf|return|in|exit|case|do|else|ge
 
 /**
  * An awk program with each string and regular expression replaced by `""`, or `undefined` where awks may not agree on
- * where one ends: a `/` is a division after an operand and a regular expression where one is expected, which after a
- * `)` (`if (x) /re/`), a `++` or a `--` only the grammar tells; a `/` in a bracket expression ends it for some awks;
- * and neither a string nor a regular expression has a line break in it. A comment isn't told from code, so a quote in
+ * where one ends: a `/` is a division after an operand and a regular expression where one is expected (after `$` too,
+ * which wants an operand), which after a `)` (`if (x) /re/`), a `++` or a `--` only the grammar tells; a `/` or a
+ * backslash in a bracket expression ends it for some awks; and neither a string nor a regular expression has a line
+ * break in it. A comment isn't told from code, so a quote in
  * one is read as a string's start: it ends with the line, and hides nothing but the comment.
  */
 function awkCode(text: string): string | undefined {
@@ -5119,7 +5126,7 @@ function awkCode(text: string): string | undefined {
     const before = code.replace(/[ \t\r]+$/, '');
     const last = before.at(-1) ?? '';
     if (last === ')' || before.endsWith('++') || before.endsWith('--')) return undefined;
-    const operand = /[\w$.\]"]/.test(last) && !awkBeforeOperand.test(before);
+    const operand = /[\w.\]"]/.test(last) && !awkBeforeOperand.test(before);
     if (operand) {
       code += c;
       continue;
@@ -5129,9 +5136,16 @@ function awkCode(text: string): string | undefined {
       if (text[i] === '\\') {
         i++;
       } else if (text[i] === '[') {
-        const end = text.indexOf(']', text[i + 1] === ']' || text.startsWith('^]', i + 1) ? i + 3 : i + 1);
-        if (end === -1 || /[/\n\\]/.test(text.slice(i, end))) return undefined;
-        i = end;
+        i += text[i + 1] === '^' ? 2 : 1;
+        if (text[i] === ']') i++;
+        for (; text[i] !== ']'; i++) {
+          if (i >= text.length || '/\n\\'.includes(text[i]!)) return undefined;
+          // `[:alpha:]`, `[.a.]` and `[=a=]` have a `]` of their own.
+          if (text[i] !== '[' || !':.='.includes(text[i + 1] ?? ' ')) continue;
+          const end = text.indexOf(`${text[i + 1]}]`, i + 2);
+          if (end === -1 || /[/\n\\]/.test(text.slice(i, end))) return undefined;
+          i = end + 1;
+        }
       }
     }
     code += '""';
@@ -5141,17 +5155,23 @@ function awkCode(text: string): string | undefined {
 
 /**
  * Whether a `print` or `printf` may write to a file: a `>` in its statement that isn't in parentheses, where it
- * compares. The statement ends at a `;`, a `}` or a line's end outside them.
+ * compares. The statement ends at a `;` or a `}` outside them, or at a line's end, but one after `,`, `&&`, `||`, `?`
+ * or `:`, where awk reads on, or after a comment, which may hide one of those. `code` has no strings in it.
  */
 function awkRedirects(code: string): boolean {
   for (const print of code.matchAll(/print/g)) {
     let depth = 0;
+    let line = print.index;
     for (let i = print.index; i < code.length; i++) {
       const c = code[i]!;
       if (c === '(') depth++;
       else if (c === ')') depth = Math.max(0, depth - 1);
-      else if (depth === 0 && (c === ';' || c === '}' || c === '\n')) break;
+      else if (depth === 0 && (c === ';' || c === '}')) break;
       else if (depth === 0 && c === '>' && code[i + 1] !== '=') return true;
+      if (c !== '\n') continue;
+      const before = code.slice(line, i);
+      if (depth === 0 && !before.includes('#') && !/[,&|?:]\s*$/.test(before)) break;
+      line = i + 1;
     }
   }
   return false;
