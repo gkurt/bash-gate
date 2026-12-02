@@ -34,7 +34,7 @@ import {
   secretSuffix,
   secretVariable,
 } from './secrets.ts';
-import { gitConfig, gitPrintsConfig, mayTake, signsTags, specFor, tagWithoutMessage } from './specs.ts';
+import { extraction, gitConfig, gitPrintsConfig, mayTake, signsTags, specFor, tagWithoutMessage } from './specs.ts';
 import type { Analysis, Arg, Effect, FindingKind, Invocation } from './types.ts';
 import {
   bracesDisagree,
@@ -1293,13 +1293,17 @@ class Walker {
     const tilde = /^~(\/|$)/.test(path);
     const full = path.startsWith('/')
       ? path
-      : tilde
-        ? home === undefined
+      : /^~\+(\/|$)/.test(path)
+        ? base === undefined
           ? undefined
-          : home + path.slice(1)
-        : base === undefined
-          ? undefined
-          : `${base}/${path}`;
+          : base + path.slice(2)
+        : tilde
+          ? home === undefined
+            ? undefined
+            : home + path.slice(1)
+          : base === undefined
+            ? undefined
+            : `${base}/${path}`;
     if (!full?.startsWith('/')) return undefined;
     let current = '';
     for (const step of full.split('/')) {
@@ -1313,6 +1317,18 @@ class Walker {
       current = real.slice(0, real.lastIndexOf('/'));
     }
     return current || '/';
+  }
+
+  /**
+   * A glob from `base` as Bash's listings find it: a `..` before its first wildcard leads up from where a symlink
+   * does (`../*.cfg` from a directory that is one). `undefined` where that isn't known.
+   */
+  openedPattern(base: string, pattern: string, home?: string): string | undefined {
+    const parts = pattern.split('/');
+    const wild = parts.findIndex((part) => /[*?[\\]/.test(part));
+    if (wild <= 0) return resolvePath(base, pattern, home);
+    const dir = this.openedPath(base, parts.slice(0, wild).join('/') || '/', home);
+    return dir === undefined ? undefined : resolvePath(undefined, `${dir}/${parts.slice(wild).join('/')}`);
   }
 
   /** Where each static path in `args` really is, by its resolved absolute path (see `Invocation.realpaths`). */
@@ -3096,6 +3112,8 @@ class Walker {
             ((option(state, 'cdable_vars') !== false && /^[A-Za-z_]\w*$/.test(arg.value)) ||
               (searched && !/^(\/|\.\.?(\/|$))/.test(arg.value))));
         const from = state.cwd;
+        // Where it stays if it fails, for what's read once the directory is no longer known.
+        if (from !== undefined) enter(state, from);
         state.failedCwd = { cwd: named || announces ? undefined : from };
         const logical =
           index === -1
@@ -3135,7 +3153,7 @@ class Walker {
           const held = /^[A-Za-z_]\w*$/.test(arg.value) ? state.vars.get(arg.value) : undefined;
           if (held?.kind === 'static') enter(state, resolvePath(from, held.value, home) ?? held.value);
         } else if (arg?.kind === 'dynamic' && arg.reason === 'glob' && arg.pattern !== undefined) {
-          enter(state, arg.pattern);
+          enter(state, resolvePath(from, arg.pattern, home) ?? arg.pattern);
         }
         // Bash looks before each `..` too: with `lnk/../deep/..`, a `deep` that isn't beside the link sends it the
         // kernel's way, though the folded path is there.
@@ -4224,15 +4242,21 @@ class Walker {
       // A name whose start is only known at run time (`"$(git rev-parse --show-toplevel)/.git/config"`): any config
       // that ends as it does.
       if (arg.kind === 'dynamic' && arg.reason !== 'glob') {
-        const end = knownEnd(arg.text);
+        // A `..` in what's known leaves a directory that isn't: what follows the last one is all that places it.
+        const end = knownEnd(arg.text)?.replace(/^.*\/\.\.(?=\/)/s, '');
         if (end?.startsWith('/') && [...family].some((each) => each.endsWith(end) && this.gitConfigHolds(each, false, ctx, call)))
           held.add(arg.text);
         continue;
       }
       // A glob that may match a git config (`cat .git/conf*`, `tail .git/*`): what it matches, by the listings.
       if (arg.kind !== 'dynamic' || arg.reason !== 'glob' || arg.pattern === undefined) continue;
-      const pattern = resolvePath(cwd, arg.pattern, call.home);
-      if (pattern === undefined) continue;
+      if (resolvePath(cwd, arg.pattern, call.home) === undefined) continue;
+      const pattern = this.openedPattern(cwd, arg.pattern, call.home);
+      // Where a `..` in it leads isn't known: it may match anything.
+      if (pattern === undefined) {
+        held.add(arg.pattern);
+        continue;
+      }
       // What its listings show it matches: a file named as a secret, or a symlink to one (`cat *` beside `id_rsa`).
       const listed = this.files!.lists ? this.globMatches(pattern, !!call.dots) : undefined;
       if (listed?.some((path) => secretFile(path, false) || this.leadsToSecret(path))) {
@@ -4262,15 +4286,21 @@ class Walker {
       // A root by a pattern, or a loop's variable over several words, is each directory it matches.
       if (arg.kind === 'dynamic' && arg.reason === 'glob' && arg.pattern !== undefined && this.files!.lists) {
         for (const each of [arg.pattern, ...arg.pattern.split(/[ \t\n]+/)]) {
-          const pattern = resolvePath(cwd, each, call.home);
+          const pattern = this.openedPattern(cwd, each, call.home);
           const matches = pattern === undefined ? undefined : this.globMatches(pattern, !!call.dots);
           const holds = (path: string) => this.listingHolds(path, true, recursive!.include, family, ctx, call, !!recursive!.ignores);
           if (matches === undefined || matches.some(holds)) held.add(arg.pattern);
         }
         continue;
       }
-      const path = place(arg);
-      if (path === undefined || held.has(path)) continue;
+      const named = place(arg);
+      if (named === undefined || held.has(named)) continue;
+      // The directory the kernel opens: a `..` after a symlink leads up from where the symlink does.
+      const path = this.openedPath(cwd, (arg as Extract<Arg, { kind: 'static' }>).value, call.home);
+      if (path === undefined) {
+        held.add(named);
+        continue;
+      }
       // An ignore file rg reads there or above that is a link to a secret: rg prints each line it can't read as a glob.
       if (recursive!.ignores) {
         for (let dir = path; ; dir = dir.slice(0, dir.lastIndexOf('/')) || '/') {
@@ -4443,7 +4473,19 @@ class Walker {
   carriesSecrets(program: string | null, parsed: Parsed, writes: Arg[], ctx: Context, call: Call): void {
     const files = this.files;
     const cwd = call.cwd;
-    if (!files?.lists || !cwd?.startsWith('/') || writes.length === 0 || !/^(cp|mv|rsync|install|ln)$/.test(program ?? '')) return;
+    if (!files?.lists || writes.length === 0) return;
+    // What an archive holds isn't known, nor then what a pattern matches where it's extracted.
+    if (writes.includes(extraction)) {
+      const into = parsed.cwd?.kind === 'static' && cwd?.startsWith('/') ? this.openedPath(cwd, parsed.cwd.value, call.home) : undefined;
+      const unplaced = parsed.cwd === undefined ? !cwd?.startsWith('/') : into === undefined;
+      // With -P a member's name may be absolute, and with an option the spec doesn't know, anything.
+      const old = parsed.positionals[0]?.kind === 'static' && /^[a-zA-Z]*P/.test(parsed.positionals[0].value);
+      const absolute = parsed.options['-P'] !== undefined || parsed.options['--absolute-names'] !== undefined;
+      const wide = old || absolute || parsed.unknownOptions.length > 0;
+      this.secretTrees.add(unplaced || wide ? '/' : (into ?? cwd!));
+      return;
+    }
+    if (!cwd?.startsWith('/') || !/^(cp|mv|rsync|install|ln)$/.test(program ?? '')) return;
     const place = (arg: Arg) => (arg.kind === 'static' ? resolvePath(cwd, arg.value, call.home)?.replace(/(?<=.)\/+$/, '') : undefined);
     const carried = parsed.positionals.some((arg) => {
       const path = place(arg);
@@ -5868,8 +5910,16 @@ class Walker {
     // Where the shell is isn't known (`cd src; cat ../docs/*`): what the filesystem shows from each directory it may
     // be in, and from the root for a path that names its own.
     if (this.files && call.cwd === undefined) {
-      const places = ['/', ...(call.entered ?? []).filter((dir) => dir.startsWith('/') && !/[*?[]/.test(dir))];
-      for (const cwd of new Set(places)) {
+      const places = new Set(['/']);
+      for (const entry of call.entered ?? []) {
+        const dir = entry.replace(/^(\?\/)+/, '');
+        if (entry === anywhere || !dir.startsWith('/')) continue;
+        // One a pattern names (`cd */`) is each directory the listings show it matches, where there are listings.
+        const matched = !/[*?[\\]/.test(dir) ? [dir] : this.files.lists ? this.globMatches(dir, !!call.dots) : [];
+        if (matched === undefined || places.size + matched.length > 64) effects.add('secrets:read');
+        else for (const each of matched) places.add(each);
+      }
+      for (const cwd of places) {
         const there = { ...call, cwd };
         const unsureThere = new Set<string>();
         const real = this.realpaths([...parsed.positionals, ...reads, ...writes, ...globbed], ctx, there, unsureThere);

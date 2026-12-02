@@ -474,6 +474,9 @@ function loadsFrom(parsed: Parsed, args: (Arg | true)[]): void {
 }
 
 const given = (parsed: Parsed, ...names: string[]) => names.some((name) => parsed.options[name] !== undefined);
+/** Where `tar` extracts: wherever its archive's names say. */
+export const extraction: Arg = { kind: 'dynamic', text: 'tar extraction path', reason: 'placeholder', split: true, prefix: '' };
+
 /**
  * Whether an option the spec doesn't know may take the next word as its value (git's `--trailer -m x` takes `-m`). A
  * `--no-` negation takes none.
@@ -6509,7 +6512,7 @@ const programs: Record<string, CommandSpec> = {
       }
       if (extracting) {
         parsed.effects.add('fs:write');
-        parsed.writes.push({ kind: 'dynamic', text: 'tar extraction path', reason: 'placeholder', split: true, prefix: '' });
+        parsed.writes.push(extraction);
       }
       if (parsed.positionals.some((arg) => arg.kind === 'dynamic')) parsed.maybeOptions = true;
     },

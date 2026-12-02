@@ -1790,27 +1790,30 @@ describe('secrets the filesystem shows, from a directory that may not be the one
     '/repo/notes.txt': '',
     '/h/.aws/credentials': 'x',
   };
-  const links: Record<string, string> = { '/repo/docs/notes': '/repo/.env', '/repo/awsdir': '/h/.aws' };
-  const dirs = new Set(
-    Object.keys(files).flatMap((path) => path.split('/').map((_, index, parts) => parts.slice(0, index).join('/') || '/')),
-  );
-  const real = (path: string): string => {
-    const link = Object.keys(links).find((from) => path === from || path.startsWith(`${from}/`));
-    return link === undefined ? path : real(links[link] + path.slice(link.length));
+  const links: Record<string, string> = { '/repo/docs/notes': '/repo/.env', '/repo/awsdir': '/h/.aws', '/repo/top': '/repo/.env' };
+  const linked = (files: Record<string, string>, links: Record<string, string>) => {
+    const dirs = new Set(
+      Object.keys(files).flatMap((path) => path.split('/').map((_, index, parts) => parts.slice(0, index).join('/') || '/')),
+    );
+    const real = (path: string): string => {
+      const link = Object.keys(links).find((from) => path === from || path.startsWith(`${from}/`));
+      return link === undefined ? path : real(links[link] + path.slice(link.length));
+    };
+    return {
+      readFile: (path: string) => files[real(path)] ?? null,
+      realpath: (path: string) => (real(path) in files || dirs.has(real(path)) ? real(path) : null),
+      readdir: (path: string) => {
+        const dir = real(path);
+        if (!dirs.has(dir)) return null;
+        const under = `${dir === '/' ? '' : dir}/`;
+        const names = [...Object.keys(files), ...Object.keys(links)].filter((each) => each.startsWith(under));
+        return [...new Set(names.map((each) => each.slice(under.length).split('/')[0]!))];
+      },
+    };
   };
-  const fs = {
-    readFile: (path: string) => files[real(path)] ?? null,
-    realpath: (path: string) => (real(path) in files || dirs.has(real(path)) ? real(path) : null),
-    readdir: (path: string) => {
-      const dir = real(path);
-      if (!dirs.has(dir)) return null;
-      const under = `${dir === '/' ? '' : dir}/`;
-      const names = [...Object.keys(files), ...Object.keys(links)].filter((each) => each.startsWith(under));
-      return [...new Set(names.map((each) => each.slice(under.length).split('/')[0]!))];
-    },
-  };
-  const decisions = (sources: string[]) =>
-    sources.map((source) => [source, check(source, recommended, { cwd: '/repo', fs, env: { HOME: '/h' } }).decision]);
+  const fs = linked(files, links);
+  const decisions = (sources: string[], cwd = '/repo', files = fs) =>
+    sources.map((source) => [source, check(source, recommended, { cwd, fs: files, env: { HOME: '/h' } }).decision]);
   const all = (sources: string[], decision: string) => sources.map((source) => [source, decision]);
 
   test('after a `cd` that may fail, listings and symlinks still count', () => {
@@ -1841,5 +1844,74 @@ describe('secrets the filesystem shows, from a directory that may not be the one
     expect(decisions(asks)).toEqual(all(asks, 'ask'));
     const allows = ['mkdir -p build && cp notes.txt build/ && cat build/*', 'cp -r src s2; cat s2/*', 'cp -r config c2; cat src/*'];
     expect(decisions(allows)).toEqual(all(allows, 'allow'));
+  });
+
+  test('the directory a `cd` left, and each one a pattern names', () => {
+    const asks = [
+      'cd nope; cat top',
+      'cd src; cat top',
+      'cd "$d"; cat top',
+      'cd d*; cat notes',
+      'cd */ && cat notes',
+      'cd nope; cd docs; cat notes',
+      'cd src; cd ../docs; cat notes',
+    ];
+    expect(decisions(asks)).toEqual(all(asks, 'ask'));
+    const allows = [
+      'cd nope; cat notes.txt',
+      'cd d*; cat readme.md',
+      'cd */; cat *.md',
+      'cd "$d"; cat notes.txt',
+      'cd src; cd ../docs; cat readme.md',
+    ];
+    expect(decisions(allows)).toEqual(all(allows, 'allow'));
+  });
+
+  test('by names alone, the directory a `cd` left is one the shell may still be in', () => {
+    const from = (source: string) => check(source, recommended, { cwd: '/h/.ssh', env: { HOME: '/h' } }).decision;
+    expect(from('cd /tmp; cat mykey')).toBe('ask');
+    expect(from('cd /tmp && cat mykey')).toBe('allow');
+  });
+
+  test('a pattern into what `tar` extracted may match a secret', () => {
+    const reads = (source: string) =>
+      analyze(source, { cwd: '/repo', fs, env: { HOME: '/h' } })
+        .invocations.at(-1)!
+        .effects.includes('secrets:read');
+    for (const source of [
+      'tar -xf a.tar -C out; cat out/*',
+      'tar -xf a.tar; cat src/*',
+      'tar xPf a.tar -C out; cat docs/*.md',
+      'cd src; tar -xf ../a.tar; cat ../docs/*.md',
+    ])
+      expect([source, reads(source)]).toEqual([source, true]);
+    for (const source of ['tar -tf a.tar; cat src/*', 'tar -cf a.tar src; cat src/*', 'tar -xf a.tar -C out; cat docs/*.md'])
+      expect([source, reads(source)]).toEqual([source, false]);
+  });
+
+  test('a `..` from a working directory that is a symlink leads up from where the symlink does', () => {
+    const repository = linked(
+      {
+        '/r/ord/.git/HEAD': 'ref: refs/heads/main\n',
+        '/r/ord/.git/config': '[include]\n\tpath = ../tok.cfg\n',
+        '/r/ord/tok.cfg': '[remote "origin"]\n\turl = https://ci:abcdef0123456789@example.invalid/r.git\n',
+        '/r/ord/notes.txt': '',
+        '/r/ord/sub/a.txt': '',
+        '/r/links/plain.cfg': '',
+      },
+      { '/r/links/sub': '/r/ord/sub' },
+    );
+    const asks = [
+      'cat ../tok.cfg',
+      'cat ~+/../tok.cfg',
+      'cat "$PWD/../tok.cfg"',
+      'cat ../*.cfg',
+      'cat ~+/../*.cfg',
+      'grep -r url ..',
+      'grep -r url ~+/..',
+    ];
+    expect(decisions(asks, '/r/links/sub', repository)).toEqual(all(asks, 'ask'));
+    const allows = ['cat ../notes.txt', 'cat ~+/../notes.txt', 'cat "$PWD/../notes.txt"', 'cat ../*.txt', 'cat a.txt', 'grep -r a .'];
+    expect(decisions(allows, '/r/links/sub', repository)).toEqual(all(allows, 'allow'));
   });
 });
