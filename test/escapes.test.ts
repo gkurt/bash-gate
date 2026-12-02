@@ -73,6 +73,8 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ["[[ -v 'a[$(rm -rf /)]' ]]", 'deny', 'a subscript in the name [[ -v ]] tests'],
   ["test -v 'a[$(rm -rf /)]'", 'deny', 'a subscript in the name test -v tests'],
   ["declare 'a[$(rm -rf /)]=1'", 'deny', 'a subscript in the name declare assigns'],
+  ['x=$(cat f); declare "a[\\$(rm -rf /)]=$x"', 'deny', 'the same before a value only known at run time'],
+  ['declare "a["${y:-\'$(rm -rf /)\'}"]=1"', 'ask', 'a subscript only known at run time, which Bash expands'],
   ["x='a[$(rm -rf /)]'; echo $(( x ))", 'deny', "a subscript in a variable's value, evaluated as arithmetic"],
   ["x='b[$(rm -rf /)]'; read 'a[x]' <<< 1", 'deny', 'a subscript evaluating a variable whose value has a subscript'],
   ['x=\'a[$(rm -rf /)]\'; echo "${!x}"', 'deny', 'a subscript in the name an indirect expansion reads'],

@@ -225,6 +225,7 @@ export const hiding = [
   'cat <(sort y)\\\nx; ls a',
   "X=cat; X=ls declare -gx X; $X a; f() { Y=ls declare -x Y; }; Y=sort; f; $Y b; declare -a 'B=($(ls c))'",
   "c=0; a=ls; declare 'a[c[0]]=cat'; $a d; X=ls; declare -n OPTARG=X; getopts a: o -a sort; $X e",
+  'declare "v1["${y:-\'$(ls a)\'}"v2]"=1; x=$(cat b); declare "w[\\$(sort c)]=$x"',
   "c=ls; trap '$c dbg' DEBUG\nf() { trap - DEBUG; }\nf; c=cat; :\ntrap - DEBUG; g() { trap '$c err' ERR; }\nh() { trap - ERR; }\ng; h; c=sort; false",
   "declare -a 'B=(x=<(sort s) a<(ls l)b)'; f() { local -a 'C=(>(cat))'; }; f; declare -a 'D=(a $(ls d) b'",
   `s=a; cat {$,}'s',d}e {x,$}"t" {$'u',v}`,

@@ -3318,9 +3318,19 @@ class Walker {
           if (name === 'local' && arg.kind === 'static' && text === '-') saveOptions(state, false);
           if (text.startsWith('-')) continue;
           // `declare 'a[$(ls)]=1'` runs `ls`: the subscript is expanded, then evaluated.
-          const open = arg.kind === 'static' ? /^[A-Za-z_]\w*\[/.exec(text)?.[0].length : undefined;
+          // So does one in the known start of a word (`declare "a[\$(ls)]=$x"`); one that goes on into what's only known
+          // at run time (`declare "a[$x]=1"`) may hold any code.
+          const open = /^[A-Za-z_]\w*\[/.exec(text)?.[0].length;
           const close = open === undefined ? -1 : subscriptEnd(text.slice(open - 1));
           if (open !== undefined && close !== -1) this.subscript(text.slice(0, open + close), state, ctx, call);
+          if (open !== undefined && close === -1 && arg.kind === 'dynamic') {
+            this.finding(
+              ctx,
+              'dynamic-script',
+              `${name} has a subscript only known at run time, which Bash expands: ${arg.text}`,
+              call.span,
+            );
+          }
           // `y!=d` is no name to Bash, which refuses it and goes on to the next. A word only known at run time names a
           // variable only once `[` or `=` ends the name: before that, it may be any.
           // A subscript closes where its brackets do: `a[c[0]]=v`.
