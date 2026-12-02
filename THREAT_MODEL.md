@@ -191,6 +191,8 @@ execs kill the process, and so does any x32 system call.
   the classic bypass, so S1 is tested against Bash itself, not against the parser, with scripts no generator would
   write too: mutants of the others, broken a few characters at a time. Builds of Bash disagree as well: Git Bash drops
   a carriage return from code it parses, where Bash on Linux and the parser keep it in a word, so one is a parse error.
+  Versions do too: Bash 5.2 and 5.3 look up different words after an alias whose text ends in a blank. The analysis
+  reads an alias both ways, and where they differ, what either runs is what may run. The tests run on both.
 - **The specs.** A wrong spec, such as a missed option that takes a value or runs code, breaks S1 for that program.
   The wrappers' specs are fuzzed against the real programs; the rest are checked by hand-written cases. `sed` and
   `awk` are on the recommended allowlist, so how their scripts are read is trusted too: a sed script only in the

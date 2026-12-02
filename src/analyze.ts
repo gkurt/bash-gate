@@ -2602,9 +2602,19 @@ class Walker {
   expandAlias(name: string, value: string, command: Command, state: State, ctx: Context, call: Call): void {
     if (ctx.depth >= this.maxDepth)
       return this.finding(ctx, 'too-deep', `Aliases nest deeper than the analysis follows (${name})`, call.span);
+    const reads = this.readAlias(name, value, command, state, ctx, call);
+    if (reads.length < 2) return this.walkAlias(reads[0], name, value, command, state, ctx, call);
+    // Bash 5.2 and 5.3 read it differently: what either runs is what may run.
+    settle(
+      state,
+      reads.map((read) => this.branch(state, ctx, (s, c) => this.walkAlias(read, name, value, command, s, c, call))),
+    );
+  }
+
+  /** Parses and walks what Bash read for an alias (`read`), or the alias's text alone when that isn't known. */
+  walkAlias(read: AliasRead | undefined, name: string, value: string, command: Command, state: State, ctx: Context, call: Call): void {
     const word = command.name!;
     const head = ctx.source.slice(command.pos, word.pos);
-    const read = this.readAlias(name, value, command, state, ctx, call);
     // Text the analysis can't read word by word is parsed as the alias's alone, its commands' words looked up then.
     const {
       text: body,
@@ -2660,14 +2670,38 @@ class Walker {
    * with the next word checked or not by how that text ended. `undefined` with a finding for text the analysis doesn't
    * read as Bash does.
    */
-  readAlias(
+  readAlias(name: string, value: string, command: Command, state: State, ctx: Context, call: Call): AliasRead[] {
+    const read = this.readAliasAs(false, name, value, command, state, ctx, call);
+    if (!read) return [];
+    const modern = this.readAliasAs(true, name, value, command, state, ctx, call);
+    // A text's extra space, and a word of the command read but not replaced, are the same command.
+    const whole = (one: AliasRead) => (one.text + ctx.source.slice(one.rest, command.end)).replaceAll(/[ \t]+/g, ' ').trim();
+    if (modern?.past === true && !read.past)
+      this.finding(ctx, 'unknown-alias', `\`${name}\` is an alias whose text ends in a blank, past the command`, call.span);
+    if (modern) return whole(modern) === whole(read) ? [read] : [read, modern];
+    this.finding(
+      ctx,
+      'unknown-alias',
+      `\`${name}\` is an alias whose text Bash 5.3 reads in a way the analysis doesn't follow: the aliases it expands aren't known`,
+      call.span,
+    );
+    return [];
+  }
+
+  /**
+   * `readAlias` as one Bash reads it. Bash 5.3 (`modern`, which reports nothing) looks the next word up when any text
+   * it has just finished ends in a blank, where 5.2 goes by the last one finished; it stops looking at a `|`, `;` or
+   * `&`, where 5.2 goes on past it to the word after a quoted command; and it looks up no target of `&>`.
+   */
+  readAliasAs(
+    modern: boolean,
     name: string,
     value: string,
     command: Command,
     state: State,
     ctx: Context,
     call: Call,
-  ): { text: string; rest: number; expanding: Expanding[]; values: string[] } | undefined {
+  ): AliasRead | undefined {
     const { table, unknown } = ctx.aliases;
     const reading = active(ctx, command.name!.pos);
     const line = lineAfter(ctx, command.end);
@@ -2694,6 +2728,7 @@ class Walker {
     const lineStart = ctx.source.lastIndexOf('\n', command.name!.pos - 1) + 1;
     let heredoc = /<<(?!<)/.test(ctx.source.slice(lineStart, command.name!.pos));
     const failed = (why: string) => {
+      if (modern) return undefined;
       this.finding(
         ctx,
         'unknown-alias',
@@ -2708,7 +2743,7 @@ class Walker {
     };
     const pop = () => {
       const top = stack.pop()!;
-      next = top.expand;
+      next = top.expand || (modern && next);
       ending = false;
       expanding.push({ name: top.name, start: top.start, end: text.length });
     };
@@ -2745,7 +2780,7 @@ class Walker {
           push(key, alias.value);
           return undefined;
         }
-        if (!alias && unknown) this.finding(ctx, 'unknown-alias', `\`${key}\` may be an alias defined at run time`, call.span);
+        if (!alias && unknown && !modern) this.finding(ctx, 'unknown-alias', `\`${key}\` may be an alias defined at run time`, call.span);
       }
       if (!quoted) next = false;
       // Where a command starts but a reserved word isn't one (`x | time`, `x=1 if`): a command, as the parser reads it.
@@ -2765,7 +2800,7 @@ class Walker {
     /** A redirection's operator read: `<` and `>` stop the lookup, and its target is no command. */
     const redirection = (operator: string) => {
       const bare = operator.replace(/^(\d+|\{\w+\})/, '');
-      if (bare.startsWith('<') || bare.startsWith('>')) next = false;
+      if (modern || bare.startsWith('<') || bare.startsWith('>')) next = false;
       if (bare === '<<' || bare === '<<-') heredoc = true;
       target = start;
       start = false;
@@ -2863,6 +2898,7 @@ class Walker {
         } else if (op === '(' && !start) {
           return failed('has a parenthesis after a word');
         } else {
+          if (modern) next = false;
           start = true;
           assigned = false;
           timed = false;
@@ -2895,9 +2931,10 @@ class Walker {
       word !== undefined && /^[\w./:@%+,=-]+$/.test(word) && !reservedWords.has(word) && !table.has(word);
     const first = firstWord(line);
     const aliased = first === undefined ? undefined : table.get(first)?.value;
-    if (next && first !== undefined && !plainWord(first) && !(aliased !== undefined && plainWord(firstWord(aliased))))
+    const past = next && first !== undefined && !plainWord(first) && !(aliased !== undefined && plainWord(firstWord(aliased)));
+    if (past && !modern)
       this.finding(ctx, 'unknown-alias', `\`${name}\` is an alias whose text ends in a blank, past the command`, call.span);
-    return { text, rest, expanding, values };
+    return { text, rest, expanding, values, past };
   }
 
   builtin(name: string, argv: Arg[], state: State, ctx: Context, call: Call): void {
@@ -6990,6 +7027,15 @@ function arithmeticLookup(state: State, name: string): Value | undefined {
 }
 
 /** An alias Bash is reading the text of, and where that text is in the source being parsed. */
+/** What Bash read for an alias: see `readAlias`. `past`: it still looks a word up past the command's end. */
+interface AliasRead {
+  text: string;
+  rest: number;
+  expanding: Expanding[];
+  values: string[];
+  past: boolean;
+}
+
 interface Expanding {
   name: string;
   start: number;

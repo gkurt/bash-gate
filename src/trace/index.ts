@@ -344,8 +344,12 @@ function placed(invocation: Invocation, at: Where & { path: string }): boolean {
   if (invocation.path === undefined) {
     if (!at.path.startsWith('/')) return false;
     if (at.search.has(dirname(run))) return true;
-    // With no PATH (`env -i ls`, `command -p ls`), glibc and Bash search their own: the same file where `/bin` is `/usr/bin`.
-    return defaultSearch.has(dirname(run)) && at.search.has(dirname(real(run) ?? run));
+    // With no PATH (`env -i ls`, `command -p ls`), glibc and Bash search their own: the same file where `/bin` is
+    // `/usr/bin`, which may itself be a link (`/usr/bin/ls` to uutils' in Ubuntu 26.04).
+    const file = real(run);
+    return (
+      file !== undefined && defaultSearch.has(dirname(run)) && [...at.search].some((dir) => real(posix.join(dir, basename(run))) === file)
+    );
   }
   // A relative path from a directory only known at run time may be from any: it's the path as given there.
   if (invocation.cwd === undefined && !invocation.path.startsWith('/') && !invocation.path.startsWith('~'))

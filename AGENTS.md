@@ -26,7 +26,7 @@ that printed them: a script added to `test/scripts.ts` changes what a seed gener
 `test/sweeps/` holds wider sweeps against real Bash, run by hand on Linux (`bun test/sweeps/aliases.ts 3000 7`: count, then
 seed): random alias tables (`aliases.ts`), words (`words.ts`) and shell state with stub programs (`state.ts`). Each prints
 its mismatches and exits 1 on any (`aliases.ts` counts a command it predicted that didn't run apart; `EXTRA=1` prints them). Run them after changing what they cover. CI (`.github/workflows/ci.yml`)
-runs everything on Linux, then builds and loads `dist/` in Node. Every night, `.github/workflows/fuzz.yml` runs the
+runs everything on Linux, on Bash 5.2 (Ubuntu 24.04) and Bash 5.3 (Ubuntu 26.04), then builds and loads `dist/` in Node. Every night, `.github/workflows/fuzz.yml` runs the
 generated tests at many times CI's counts and the three sweeps, on fresh seeds; a failure's log has the seed.
 
 ## Project Structure
@@ -68,7 +68,8 @@ generated tests at many times CI's counts and the three sweeps, on fresh seeds; 
   against every exec the kernel sees.
 - `test/everyday.test.ts` pins the verdict `recommended` gives the commands an agent runs all day. A change that moves
   one is a cost the user decides on, not a test to update.
-- Check Bash semantics in Bash before encoding them, with harmless commands (`echo`).
+- Check Bash semantics in Bash before encoding them, with harmless commands (`echo`), in Bash 5.2 and 5.3: they differ
+  (aliases), and where they do the analysis follows both (`readAlias`).
 - `unbash` stays pinned to an exact version: a parser that disagrees with Bash is the classic bypass.
 
 ## Coding Conventions

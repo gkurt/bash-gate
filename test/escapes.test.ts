@@ -197,8 +197,19 @@ const cases: [source: string, decision: Decision, what: string][] = [
   [
     "shopt -s expand_aliases\nalias cat=echo\nalias v=q\nalias q='env '\nv cat .env",
     'ask',
-    "an alias whose text is a blank-ending one's: the next word is looked up by how the outer text ends, which it doesn't",
+    "an alias whose text is a blank-ending one's: Bash 5.2 looks the next word up by how the outer text ends, which it doesn't",
   ],
+  [
+    "shopt -s expand_aliases\nalias ls='rm -rf /'\nalias v=q\nalias q='sudo '\nv ls",
+    'deny',
+    'the same, which Bash 5.3 looks up: the inner text ends in a blank',
+  ],
+  [
+    "shopt -s expand_aliases\nalias ls='rm -rf /'\nalias x='sudo ' e='-n ' q='x e'\nq ls",
+    'deny',
+    "a blank-ending alias as the last word of a text that doesn't end in one, after which only Bash 5.3 looks a word up",
+  ],
+  ["shopt -s expand_aliases\nalias v=q\nalias q='echo '\nv ls", 'allow', 'the same with no alias for the next word: both read one command'],
   [
     "shopt -s expand_aliases\nalias ls='rm -rf /'\nalias v=q\nalias q='e>'\nalias e='echo '\nv ls z",
     'ask',
@@ -222,8 +233,8 @@ const cases: [source: string, decision: Decision, what: string][] = [
   ],
   [
     "shopt -s expand_aliases\nalias i='echo '\nalias a=i\nalias b='i a'\nalias t='; rm -rf /'\nb t",
-    'allow',
-    'the same with no blank after: the last word is looked up once the text it ends is read, and no word after it',
+    'deny',
+    'the same with no blank after: Bash 5.2 looks no word up after it, and Bash 5.3 does',
   ],
   [
     "shopt -s expand_aliases\nalias e='echo '\nalias x='; rm -rf /'\ne a$HOME\"b\" x",
