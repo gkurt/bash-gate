@@ -1,3 +1,959 @@
+## bash-gate@0.5.3
+
+### Git options read as git reads them, and what they read or open
+
+What follows a short option the spec doesn't know may be its value, and is checked as a file it may read (`git blame
+-S.env f`, `git show -L1,2:.env`). `git commit -uno` is `--untracked-files=no`, not `-n`, so its hooks are followed.
+`--pathspec-from-file` is a file git reads, also as a separate word (`git add --pathspec-from-file .env`). A message
+taken back (`git commit -m x --no-message`), `git tag --trailer` and `git restore -p` may open the editor
+(`exec:arbitrary`). `strings @file` reads the response file, and `jq --library-path env` asks, as jq before 1.8 takes
+`env` for the filter.
+
+### A variable a word assigns, seen by a substitution written before it
+
+Bash expands a command's words first, then each of its assignments, then its redirections, wherever each is in the
+text. A substitution in an assignment or a redirection was read with the variables as they were before the command,
+so in `c=; x=$($c -rf ~) true ${c:=rm}` the `$c` was taken for nothing, and Bash ran `rm`. The same held for a
+here-string and a here-document's body, and for an assignment-only command's redirections against its own
+assignments. When a command's words assign a variable, the substitutions in its assignments and redirections are now
+read again with what they assigned.
+
+### More ways of printing secrets are `secrets:read`
+
+Reading HOME or a directory that holds it recursively (`grep -r '' ~`, `rg --hidden '' ..`, `diff -r ~ x`) reads the
+credentials its dotfiles hold. A process's environment by a number only known at run time (`cat /proc/$$/environ`, `cd
+/proc/$$ && cat environ`) is the environment. `declare` and `local` with options but no names (`declare -g`, `declare
++x`) list every variable. kubectl's template named in the output format (`-o go-template-file=.env`) is a file it
+reads. A git pathspec is checked as the glob it is, past its magic (`git grep --no-index -e '' -- '.e*'`, `git show HEAD
+-- ':(top).env'`).
+
+### A command's redirections don't see its temporary assignments
+
+When a word of a command assigns a variable, the substitutions in its redirections are read again with what the words
+assigned. They were read after the command's own assignments had been put in place, which Bash's redirections never
+see (`x=a true > $x.out` writes `.out`). A harmless temporary value hid the real one:
+`c=; c=echo true <<< "$($c echo m)" ${c:=touch}` was read as running `echo`, and Bash ran `touch`. They are now read
+before the temporary assignments are made.
+
+### Follow `unset -n` and `export +x` as Bash does
+
+`unset -n` now unsets only a nameref, as Bash does: `x=rm; unset -n x; $x -rf /` runs `rm`, where the analysis had x
+unset. And `export` and `readonly` take no `+` options: Bash refuses a word like `+i` as a name and goes on, so
+`export +i x=rm` assigns and exports x, and `export +x x` leaves x exported.
+
+### A logical `cd` with a directory missing before a later `..`
+
+With a symlink `l` to `../outside/deep` and no `deep` in the project, `cd l/../deep/.. && echo x > f` wrote `outside/f`
+while the analysis kept the script in the project, and `git status` after it read the other repository's config. Bash
+looks for the directory before each `..`, and when one isn't there it changes directory as the kernel reads the path,
+up from where the symlink leads; only the folded path as a whole was looked for. Each directory before a `..` is now
+looked for too, and without a filesystem such a path leaves the directory unknown.
+
+### The environment through a descriptor, an escaped TOML key, and names a URL doesn't give
+
+- `cat /dev/fd/3/environ 3< /proc/self` printed the environment unseen. A file named `environ` under any name in
+  `/proc` or `/dev` is the environment.
+- A workspace root above the project written `["workspace"]` was missed, so `cargo build` ran its build scripts
+  as the project's own. A manifest with an escape in it may have the key.
+- `curl -O` with `{a,b}` or `[1-3]` in the URL writes a file for each, and `--url` names one as an operand does; `wget
+  -i`, `wget -r` and a URL with a query write names the URL doesn't give. Each is a write only known at run time.
+- `git clone` takes blanks and control characters out of the directory's name and adds `.git` with `--bare`.
+- gawk's `inplace` is also seen as `-f inplace.awk` and `--load=inplace`, and a word only known at run time may be
+  awk's `-iinplace` under a rule on writes.
+
+### Traps and prompt strings run in the function they fire in
+
+`PS4='$(local c=rm; $c -rf /)+ '` set outside a function and expanded under `set -x` in one was walked with `local`
+doing nothing, and allowed. Code set to run later is now walked in the function it runs in. A trap reset in a function
+(`trap - DEBUG`, `RETURN`, `ERR`) is put back as it returns, as Bash does.
+
+### A git alias that names a git command is read as that command
+
+With a filesystem, `git st` under `alias.st = status` is now `git status`, and `git pf` under
+`alias.pf = push --force` is a forced push: before, every alias was an unknown subcommand, which asks. An alias of an
+alias is followed too, and the invocation keeps the words typed as its `argv`.
+
+The alias is followed only when every config git may read agrees on it: the system's, the user's, each repository's
+it may take from the working directory, what they include (conditional includes too), and `-c`. It stays unknown with
+a shell alias (`!…`), definitions that differ, a config that isn't known or that the script may have changed, a
+`GIT_*` variable, an option that moves the repository (`--git-dir`), or a program `git-<name>` that is or may be on
+`PATH`, which git runs first. Git's own commands, which an alias never replaces, are those of git 2.54.
+
+### A nameref named like a variable Bash reads itself
+
+`declare -n PS4=y; y='$(cat .env >&2)'; set -x; :` ran `cat .env` unseen, and `declare -n PATH=y`, `declare -n HOME=y`,
+`declare -n IFS=y` and `declare -n POSIXLY_CORRECT=y` changed what runs, what `~` is, how words split and whether
+aliases expand: Bash reads the variable under the nameref's name, and the programs it starts get the nameref's own
+value. Declaring a nameref is now judged as assigning its name a value only known at run time.
+
+### A here-document's lines are joined before its substitutions are read
+
+With its delimiter unquoted, Bash joins a here-document's lines at a backslash and a newline before it reads anything
+in them, quotes included, and `<<-` then removes each joined line's leading tabs. `cat <<EOF` with
+`$(cat $'.en\`⏎`v')` in it was allowed, where Bash reads `.env`. The text Bash reads is now walked instead.
+
+### `declare POSIXLY_CORRECT` with no value changes POSIX mode
+
+Bash leaves POSIX mode (turning `expand_aliases` off) on `declare POSIXLY_CORRECT`, and enters it on `declare -a
+POSIXLY_CORRECT`, which made an alias of `rm` predicted as what it named. Both are unknown after it now. `hash NAME`
+for a name a function or builtin has leaves a `hash -p` path in place, which is now only known at run time.
+
+### A secret read by a relative name after a `cd` that may have failed
+
+After `cd ~/.ssh;` (with `;`, not `&&`) the shell is in `~/.ssh` or still where it was, and the analysis kept neither:
+`cd ~/.ssh; cat mykey`, `cd ~/.azure; cat msal_token_cache.json` and `cd ~/.kube; cat ~+/config` were allowed with no
+`secrets:read`. The directories a `cd` named are now remembered, and a relative name or `~+` is checked in each of them
+when the working directory is no longer known.
+
+### More variables named like a secret: database URLs, webhooks, cookies, encoded keys
+
+Expanding one of these is now `secrets:read`: a database's or a queue's `…_URL` or `…_URI` (`MONGODB_URI`, `REDIS_URL`,
+`POSTGRES_URL`), a name whose last word is `WEBHOOK`, `COOKIE` or `COOKIES`, a key by its encoding (`…_KEY_JSON`,
+`…_KEY_PEM`, `…_KEY_HEX`, `…_KEY_DER`), and a last word that ends in `KEY` with no `_` before it (`SSHKEY`,
+`PRIVATEKEY`; `MONKEY` too, but not `PUBKEY` or `PUBLICKEY`).
+
+### A program's name in another case or with `.exe` may match a rule for it
+
+`GIT push --force` and `git.exe push --force` run git where the filesystem ignores case, or on Windows; a policy that
+allows by default and denies `git push --force` allowed them. They may now match the rule, and are read with git's
+spec. `recommended` also asks for writes to `~/Library`, `~/AppData` and PowerShell's profiles, where macOS and Windows
+keep what runs at login and the agents' and editors' settings.
+
+### An arithmetic assignment that Bash doesn't make, or makes to one element
+
+- `x='b[$(cmd)]'; (( 1 || (x = 0) )); echo $((x))` was allowed: the assignment was taken as made, so `x` as a number,
+  and Bash, which never got to it, ran `cmd`. The same after an error (`1/0, x = 0`), in a word Bash doesn't expand
+  (`${y:-$((x=0))}`), in a `case` pattern after the one that matched, to one element (`(( a[1] = 0 ))`), and in an
+  associative array's key (`h[x=0]=1`), which assigns nothing. A variable an arithmetic assignment names is a number
+  after it only if it was one, or unset, before.
+- `ls {a[p]}>/dev/null` evaluates the subscript `p`, which wasn't followed, and `{a['$(cmd)']}>f` runs `cmd` where the
+  parser read a word and a redirection. The first is walked now; the second is a `parse-error` finding.
+
+Cost: `s=abc; (( s = 3 )); echo $((s))` asks, where a variable holding text is assigned in arithmetic and read in it.
+
+### An expansion error may skip the rest of its line, and `enable NAME` loads a shared object
+
+Bash skips the rest of a line when an expansion fails (`$((1/0))`, `${x:1:-5}`, a bad `${!x}`) or a read-only variable is
+assigned (`UID=0`): `UID=0; rm() { :; }` on one line and `rm -rf ~` on the next was allowed, though `rm` was never
+defined. What follows such a place may now see the shell as it was there, and Bash's own read-only variables are
+read-only to the analysis too. `enable` of a name that is no builtin loads one from a shared object (`loads-code`).
+
+### Rules match `rm -rf /*`, a program's unnamed writes, and allow `**` only under the start
+
+A glob argument spelled as a deny rule's glob (`rm -rf /*`, `~/*`, `../*`) matches it: denied, where it asked. A
+program with no spec may match a `writes` deny or ask rule (`install x ~/.bashrc` under `deny({ writes: … })` with
+`default: 'allow'`). An allow rule's relative glob no longer matches paths outside the start (`**/*.log` and
+`../../etc/x.log`). A read whose real path isn't known (a checkout may bring in a symlink, or the filesystem didn't
+say) may read a secret.
+
+### A quoted `$` in an expansion before a line continuation
+
+`echo "${u:-"$"\` and a newline then `("rm -rf /)"}"` runs `rm -rf /`: Bash joins the lines and reads the `$` with the
+`(` after it as a substitution. It was allowed; it's now a `parse-error` finding, as a bare `$` before a line
+continuation is. After `$$` (`"${u:-$$"""$"("rm -rf /)"}"`), the `"` starts no `$"…"`, so `$(` is left too: it was
+allowed, and is now denied.
+
+### An alias whose text ends a line, after a here-document opened on it
+
+With a here-document opened earlier on the line, or before the command's name (`<<D e r`), Bash reads its body at
+the first line break in an alias's text and goes on reading the alias: what it runs after was missed. That's now an
+`unknown-alias` finding, as it already was for a here-document among the command's own words.
+
+### Aliases as Bash 5.3 reads them
+
+Bash 5.3 looks the next word up whenever the alias text it has just read ends in a blank, at any depth of a chain;
+Bash 5.2 goes by the outermost text only. With `alias v=q q='env '` and `alias ls=cat`, `v ls z` runs `env cat z` on
+5.3 and `env ls z` on 5.2. Bash 5.3 also looks up no target of `&>`, where 5.2 does after a blank-ending alias, and
+stops looking at a `|`, `;` or `&`, where 5.2 goes on to the word after a quoted command. The analysis read every alias
+as 5.2 does, which was a wrong allow on 5.3.
+
+An alias is now read both ways. Where the two differ, the command is judged by what either version runs: it is allowed
+only when both readings are, and denied when one is.
+
+`bash-gate/trace` no longer refuses `env -i ls` or `command -p ls` where `/usr/bin/ls` is itself a symlink, as it is in
+Ubuntu 26.04.
+
+### git: the apply backend's hooks, config keys that name a file, and its own files as links
+
+With a filesystem given:
+
+- `git rebase --apply`, `--whitespace=fix` and `rebase.backend = apply` run `applypatch-msg`, `pre-applypatch` and
+  `post-applypatch`, which weren't followed for a rebase or a pull.
+- A repository's config can name a file git reads by itself and prints a line of: `blame.ignoreRevsFile`,
+  `fetch.fsck.skipList`, `commit.template` (with `commit.cleanup = verbatim` the file becomes the commit's message),
+  `mailmap.file`, `core.attributesFile`. One that names a file that holds secrets is now a finding, as the option on
+  the command line already was a secret read.
+- `.git/shallow`, `.git/info/grafts`, `.git/objects/info/alternates`, a stopped rebase's `head-name`, `BISECT_START` and
+  `MERGE_MSG` are read by `git status` and `git log` and printed from in an error or a status line. One that is a
+  link to another file is a finding.
+
+### A descriptor joined to its redirection across a line, and a file before a `..`
+
+- `awk 2\`, a newline and `>/dev/null 'BEGIN{system("…")}'` ran the program unseen: Bash joins the lines into
+  `2>/dev/null`, and the parser kept `2` as awk's first word, which made the program a file to read. A number or
+  `{name}` before a line continuation and a redirection is now a `parse-error` finding.
+- A logical `cd l/../f/..` where `f` is a file, not a directory, goes the kernel's way as it does when `f` isn't there:
+  the name before a `..` must be a directory.
+- A database's URL of a kind is a secret's name too: `DATABASE_URL_UNPOOLED`, `POSTGRES_URL_NON_POOLING`.
+
+### `env` in a jq slice reads the environment
+
+`gh pr view 1 --json title --jq '.[env:]'` was allowed: `env:` was taken for an object's key wherever it stood, but in a
+slice jq evaluates `env`, and gojq's error prints the start of the environment. It's a key now only where an object's
+key goes.
+
+### A callback's arguments reach builtins too
+
+`compgen -C eval 'code'` runs `eval` with the word compgen hands it, so the word is code: the analysis walked `eval`
+with no arguments and saw nothing. A builtin in code that runs with arguments appended (`mapfile -C`, `compgen -C`,
+`complete -C`, a git shell alias) now gets them as a program does, and `eval` there is a `dynamic-script` finding.
+
+### git's `remote.<name>.proxy`, `http.curloptResolve` and `reflog write`
+
+`git -c remote.origin.proxy=… show HEAD~1:big` and `git -c http.curloptResolve=… log -p` were allowed with no effect:
+in a partial clone, a command that reads a blob it lacks fetches it, through that proxy or from that address. Both keys
+are now ones that change where git runs, as `http.proxy` is. `git reflog write` adds an entry to a ref's log: a write
+under `.git`.
+
+### Files a list names, directories diff and file -m read, and ignore files that let rg read hidden ones
+
+`sort --files0-from`, `wc --files0-from`, `md5sum -c` and `file -f` read files only known at run time. `diff` given a
+directory compares each file in it, hidden ones too, with or without `-r` (`--rec`). `file -m` takes a `:` list of
+magic files or a directory. With `fs`, an ignore file rg reads with a `!` line (`!.env`), or one the script may have
+written, makes rg read hidden files.
+
+### Writes into a git directory through a symlink, from a subdirectory, and with any `HEAD` git takes
+
+The check on writes that land where git reads config and hooks under another name than `.git` missed five roads, each
+an allow after which git ran the file written:
+
+- A `HEAD` git takes but the check didn't: `ref:refs/heads/main` with no space or a tab, a hash in capitals, and a
+  `HEAD` that is a symlink to a branch with no file (an `unknown-file` finding, as it has nothing to read).
+- A working directory reached through a symlink, where the included config file and the linked hooks directory were
+  compared by a path that never matched. A write is now judged as written and by where it really lands.
+- A second symlink into the directory `.git/hooks` links to.
+- The `hooks` link of a git directory a `.git` file or `commondir` names.
+- A working directory below the repository's: the repository is now the one git finds from there up.
+
+### awk's regular expressions after `$` and around a class, and a redirect on a continued line
+
+Reading an awk program's strings and regular expressions went wrong in four places, each hiding a `system`, an
+`ENVIRON` or a redirect behind text taken for a string or an expression. A `/` after `$` starts a regular expression
+(`$/"/`), not a division. A `/` after a class in a bracket expression (`/[[:alpha:]/]x,/`) is still in the bracket. A
+`print` carries on over a line break after a `,`, `&&`, `||`, `?`, `:` or a comment, so a `>` on the next line is its
+redirect. And where the program is searched as written, a `>` anywhere after a `print` counts again, as it did before.
+A `/` after `)`, `++` or `--`, and a `/` or a backslash in a bracket expression, leave the program searched as written.
+
+`sed -e '$a\'`, an `a` with no text, is followed again.
+
+### An alias right before a redirection in an alias's text
+
+With `alias v=q q='e>' e='echo '`, Bash runs `v ls z` as `ls z > echo`: it has read the `>` before `e`'s text, so the
+first word of that text is the file and the word after it is the command. The analysis read it as `echo z > ls`, and
+allowed whatever `ls` was an alias for. An alias directly before `<`, `>` or `&>` inside an alias's text now asks
+(`unknown-alias`). With a blank between them Bash reads the text in order, and nothing changes.
+
+### `git help` printing a file through groff's macro files in the home directory
+
+`git help log` and `git log --help` show the page with man, whose groff reads `an.tmac`, `man.local` and other macro
+files from the home directory. One of them may include any file by its absolute path (`.so /home/me/.ssh/id_rsa`),
+and the page then prints it. From a working directory that is the home directory, writing such a file and running
+`git help log` were both allowed. `recommended` now asks about writes to `~/*.tmac`, `~/man.local` and `~/mdoc.local`,
+and with `fs`, `git help` and `git <command> --help` are an `exec-config` finding when one of those files is there or
+the script may have written it.
+
+### trace: `~+`, `~-` and `~user`, and names that aren't UTF-8 under a glob
+
+In `enforce` mode `ls -d ~+ ~root` and `ls *` beside a file whose name isn't UTF-8 were refused, though both are
+allowed and predicted. A static word that starts with `~+`, `~-` or `~user` now covers the directory Bash expands it
+to, and an argument that isn't UTF-8 is covered by a word only known at run time (a glob, a variable), as long as no
+text of the analysis holds a U+FFFD of its own.
+
+### git push and fetch take the options the repository's config keeps
+
+With `fs`, a remote's `mirror` or a `+` push refspec in `.git/config` makes `git push` `--mirror` or `--force`, and
+`fetch.prune` or a `+` refspec into local branches makes `git fetch` `--force`, so `recommended` denies or asks as it
+does on the command line.
+
+### A variable's name across a line continuation in an assignment's value
+
+`x=$z\`, a newline and `s` stores `$zs`; the analysis read `$z` and the text `s` in assignments, `declare`, `export`,
+`local`, `alias` and `[[ -v ]]`, so `zs=rm z=l` then `x=$z\`⏎`s; $x -rf ~` was allowed as `ls -rf ~`. And `$'\c'`
+before a character past ASCII is only known at run time: Bash reads it by its first byte.
+
+### More variables named like a secret
+
+A variable with a word `PASS`, `DSN` or `JWT` (`DB_PASS`, `SENTRY_DSN`), or ending in `KEY_BASE64`, `KEY_B64`,
+`DATABASE_URL`, `CONNECTION_STRING` or `WEBHOOK_URL`, is one that holds a credential: expanding it is `secrets:read`,
+so `echo "$DATABASE_URL"` asks under `recommended`.
+
+### A quoted `${…}` that may be several words, secret globs with `**`, ranges and backups, and GLOBIGNORE
+
+`find . -name "x${u:-${a[@]}}"` with `a=(q -exec …)` was read as one word: a quoted expansion through `!` or holding an
+`@` (`"${!r}"`, `"${!prefix@}"`, `"${1+$@}"`) may now be several. A glob reads a secret when `**` stands for no
+directory (`.a*/**/credentials`), when a range holds more than its bounds' case (`id[A-z]rsa`), when it may match a
+backup (`id_rsa.*`, `.aws/credentials.bak`), and, with `fs`, when its listing shows it matching one (`cat *` beside
+`id_rsa`). Setting GLOBIGNORE is sensitive, since emptying it leaves dotglob on; a temporary assignment's value no
+longer takes the variable's case attribute; and a `'$'` in a quoted `${…}` no longer hides a substitution after it.
+
+### The tracer covers a tilde Bash expands, and dash as a wrapper's shell
+
+`covers` took `~/x` only as that text, so `ls ~` and `cat ~/f` were refused in `enforce` mode: a word with a tilde
+now covers what Bash expands it to, under the run's home. `SHELL=/bin/dash flock lk -c true` ran a shell the analysis
+had walked, and the tracer refused it.
+
+### More secret reads: a lost working directory, implicit paths, links, tests stepped through
+
+`cd ~/.aws; cat credentials` (the `cd` may fail, so the directory isn't known), `cd ~ && grep -rn password` and
+`rg token` with no path, `cp -a .env x`, `cat awsdir/*` through a symlinked directory, `ps -auxe` (procps' BSD
+fallback), `shopt -s dotglob; cat ~/*`, `cat ~/.netrc.bak` and `jq -n '$ ENV'` were allowed while printing a secret.
+So was a loop recovering a secret one character at a time with `[[ $TOKEN == "$p$c"* ]]`, `case` or `[ "$T" = "$g" ]`.
+
+### A locale that isn't UTF-8 changes how Bash reads code
+
+Bash reads code a character at a time in the locale it's in. In BIG5, Shift JIS or GBK a character's second byte may
+be a backslash, so after `LC_ALL=zh_TW.BIG5`, a string such as `"両\"; cmd; #"` ends at the first quote and `cmd` runs,
+where the parser read one string. Setting `LC_ALL`, `LC_CTYPE` or `LANG` to anything but the C locale or a UTF-8 one
+is now a `sensitive-variable` finding, and so is setting `LOCPATH`, which names where locales are loaded from.
+`LC_ALL=C sort` and `LANG=en_US.UTF-8` are as before.
+
+### Writes into a git directory that isn't named `.git`
+
+`recommended` asks about a write inside a `.git`, by its name. A repository whose `.git` is a file
+(`gitdir: store/repo.git`), a linked worktree's directory, and a bare repository in the project keep the same config
+and hooks under another name, so `echo … > store/repo.git/hooks/pre-commit` and `… >> store/repo.git/config` were
+allowed, and the next `git status` ran what they held. With `fs`, a write is now an `exec-config` finding when it lands
+
+- in a directory, up to six above the file, that holds a `HEAD` as a git directory's reads;
+- in a file the repository's config includes (`include.path = ../gitconfig.local`);
+- in the directory `.git/hooks` is a link to.
+
+A filesystem that doesn't say whether a `HEAD` is there is an `unknown-file` finding: a `snapshot` of the project
+needs the answer (`null`) for the directories written in, which `checkAsync` asks for. Reading the config of a git
+directory a `.git` file names (`cat store/repo.git/config` with a token in a remote's URL) is a secret read now, as
+in `.git/config`.
+
+### A case attribute taken away through a nameref
+
+`declare -u x; declare -n r=x; declare +u r; x=-c; git $x core.fsmonitor=… status` was read as `git -C …`: the
+`+u` goes to `x`, which the analysis kept upper-casing. An attribute taken away from a name that may be a nameref
+(`+u`, `+l`, `+c`, `+i`) is now a finding, as one given to it already was.
+
+### git commit, tag, merge and cherry-pick read their options as git 2.54 does
+
+`git commit --trailer -m a` and `git tag -a --format -m v1` open the editor (the option takes `-m`), and `git commit
+--trailer --no-verify` runs the hooks; options git takes a value for are now known, and one the spec doesn't know may
+take the next word. `tag.gpgSign` makes a tag with no message open the editor. `git fetch --prune` prunes by the
+config's refspecs, and `--multiple` reads each remote's. `git ls-remote` with no remote prints its URL. cherry-pick's
+and revert's `-s` is `--signoff`.
+
+### A here-document read where a line ends inside `[[ … ]]` or an array
+
+Bash reads a waiting here-document's body at the first line break, also one inside `[[ … ]]` or an array's list; the
+parser read it after the `]]` or the `)`. In
+
+```sh
+cat <<! ; [[ -n x ||
+!
+-n y ]]
+touch q
+!
+```
+
+the body is empty to Bash and `touch q` runs, where the analysis took it as the body's text and allowed the script.
+Such a line is now a `parse-error` finding. A test or an array closed on the line the here-document opens is as before.
+
+### A `)` inside `${…}` in an extglob group hid the rest of the line
+
+Bash ends an extglob group (`@(…)`, `!(…)`, `+(…)`, `*(…)`, `?(…)`) at the `)` that balances it, also one inside a
+`${…}`; the parser read on to the `}`. So in
+
+```sh
+[[ a == @(${x:-)} ]] ; rm -rf ~ #) ]]
+```
+
+Bash runs `rm -rf ~`, which the analysis took into the pattern, and the line was allowed with no command known. The
+same after `shopt -s extglob` outside a test. A `)` inside `${…}` or backquotes after an extglob opening is now a
+`parse-error` finding.
+
+### `recommended` asks about `.vscode/tasks.json` and `.vscode/settings.json`
+
+A task with `"runOn": "folderOpen"` runs when the folder is opened in VS Code, and the settings name programs the
+editor starts, so writing either is like writing the agent's own settings. `recommended` now asks about writes to
+`.vscode/tasks.json` and `.vscode/settings.json`, in the project or a package under it, and about a directory put where
+`.vscode` is. Other files there (`extensions.json`, `launch.json`) are written as before.
+
+### An extglob group read as Bash reads it
+
+The check for a `)` inside `${…}` in an extglob group looked for one with no `}` before it. A quoted, escaped or nested
+`}` got past it (`[[ a == @(${x:-'}')} ]] ; cmd #) ]]`), and so did a line break. A substitution in a group did too:
+Bash counts its parentheses without reading it as code, so the `)` of a `case` pattern in
+`@($(case a in a) echo b;; esac)` ends the group, and what follows runs. Each group is now read as Bash reads it,
+minding only quotes, backslashes and backquotes, and one that holds an expansion other than a plain `${name}`, a
+backquote or a line break is a `parse-error` finding. `@(${a}|$b)`, `!(*.md)` and `+([0-9])` are as before.
+
+### `git checkout WORD` as a path, pathspec files, `cat-file --batch`, and `git add -f` of a directory
+
+- `git checkout README.md` restores the file over uncommitted changes. Without `fs`, a single word that ends as a file
+  name does (`README.md`, `src/main.ts`) is now read as a path that may be restored, as `recommended` asks about. With
+  `fs`, a word named as a file of the git directory is (`config`, `index`, `description`) is a ref only when that file
+  holds one, and a remote's branch counts as one only while git guesses (`--no-guess`, `checkout.guess`).
+- `--pathspec-from-file` is an option of `git add`, `reset`, `rm` and `stash push` too: the file is a read, by where it
+  really is and what it holds, since git prints its lines in the error.
+- `git cat-file --batch` and `--batch-command` print objects named at run time (`secrets:read`).
+- With `fs`, `git add -f` of a directory (or `-fA`) that holds a file named as a secret is a secret read: it's in the
+  index after, where `git diff --cached` prints it.
+- Unsetting a variable Bash computes (`unset SECONDS`, `local LINENO`) is a `dynamic-arithmetic` finding, not a
+  `sensitive-variable` one: what arithmetic evaluates after is code the analysis may not see.
+
+### The git directory behind a write or a read, found as git finds it
+
+The checks on writes that land where git reads config and hooks, and on reads of a config that holds a credential,
+looked for the repository in fewer places than git does. Each of these was an allow after which git ran the file
+written, or a read that printed a token:
+
+- A `.git` file is read as git reads it: `gitdir: ~/r.git` names a directory called `~`, and blanks around the path
+  are part of it.
+- A `.git` git rejects (a `HEAD` with no `objects` or `refs`) is passed on the way up, and the search no longer stops
+  32 directories up.
+- A bare repository is one: the working directory or one above it that holds a `HEAD`, with the files its config
+  includes at any depth.
+- A submodule's git directory (`.git/modules/…`), whose config and hooks a `git status` in the superproject reads,
+  when the filesystem lists directories.
+- An include whose name has a `$` in it, which git reads as written.
+- Under a working directory that is a symlink to the repository, a glob or a recursive read that reaches an included
+  config (`cat *.cfg`, `rg url`).
+- A config named from a directory only known at run time: `cat "$(git rev-parse --show-toplevel)/.git/config"`.
+
+### A name only known at run time is judged by the end Bash leaves it
+
+`cat "${NETRC:-${HOME}/.netrc}"`, `cat ${u:-.env x}a.txt`, `cat $((1))$(cat f)` and `cat "$d/gh/hosts.yml"` were
+allowed. The known end of such a name is now read from the parsed word: nested and quoted braces end no expansion, an
+unquoted expansion that may split leaves nothing known, arithmetic no longer hides the rest of the word, and a known end
+may be a credentials file's under any directory. `cat $name.ts` and `cat "$d/config"` now ask.
+
+### cargo's `RUSTFMT`, rustup's variables, and a dry run of `cargo add --git`
+
+`RUSTFMT=/tmp/x cargo fmt` was allowed, and cargo fmt runs the program `RUSTFMT` names. It's now a sensitive variable,
+as are `CARGO`, every `RUSTC_*` and every `RUSTUP_*` (`RUSTUP_DIST_SERVER`, from where rustup fetches a toolchain).
+
+`cargo add --dry-run --git URL` was read as only reading from the project's own hosts, but it fetches from the URL it's
+given: a dry run with `--git` or `--registry` keeps `network`.
+
+### Rules on a program's first operands, writes behind a word that may be an option, and the work tree git is given
+
+- A rule's subcommands (`deny('docker run')`, `ask('make install')`) never matched a program whose spec has none, so
+  `docker run x` was allowed. They now match its first operands, and a deny or ask rule may match them further on.
+- `deny({ writes: ['/etc/**'] })` denied `curl -o /etc/x` and allowed `curl $o /etc/x`: where a word may be an option, a
+  deny or ask rule on `writes` or `outputs` may match any word of a program that has an option naming a file it writes.
+- An allow rule on paths no longer matches one Windows reads as another (`cp x 'src\..\..\y'` under `src/**`).
+- `git --work-tree=.git/hooks switch main` writes the branch's files there: the work tree a writing git command is given
+  is a write. `git submodule foreach CMD` walks CMD as the shell code it is (and has `exec:arbitrary`, for the
+  variables git sets), so a rule on `git push` or `rm` sees it.
+- `terraform init -backend-config=FILE` with a file outside the project (`..`, an absolute path, HOME) has `network`.
+- `tar -xf` has `fs:write` as `tar xf` does; `rsync --delete`, `tar --remove-files` and `--recursive-unlink` have
+  `fs:delete`.
+
+### A dashed value after a long option cut short, a colon in a git revision's commit, and `environ` from under `/proc`
+
+- `touch ./-r && touch --ref -r ~/.bashrc` was allowed with no write: the word after a long option matched by its start
+  was read again as an option, which took the real operand as its value. That word is now kept as an operand as it is.
+- `git show 'HEAD^{/feat:}:.env'` and `git show 'HEAD@{10:00}:.env'` printed a secret unseen: the path was taken after
+  the revision's first colon, which was the commit's own. The path after any colon is checked.
+- `cd /proc/thread-self && cat ../../environ` (and `cd /proc/net && tr … < ../environ`) read a process's environment
+  with no `fs`: from a directory under `/proc` or `/dev`, a file named `environ` is the environment.
+
+### find's `-exec` ends at a word only known at run time, `-newerXY` takes its argument, and `flock -c` runs `$SHELL`
+
+A quoted word only known at run time may be the `;` (or the `{}` before a `+`) that ends find's `-exec`:
+`find . -exec true "$(printf ';')" -exec rm -rf / \;` was allowed, and is now denied. `-newermm FILE` and the other
+`-newerXY` spellings take an argument, and `-ok` and `-okdir` run on past `{} +` to `;`, as find reads them.
+`flock -c` and `script -c` run their code with `$SHELL` when the environment passes one: anything but a system `sh`,
+`bash` or `dash` is now a finding. The tracer reads procps-ng watch 4's `sh -c -- CODE`.
+
+### A credentials file named under a descriptor, a process's directory, or `./`
+
+- `cat /dev/fd/3/credentials 3< ~/.aws` printed the credentials with no `secrets:read`, as did `/dev/stdin/credentials <
+  ~/.aws`, `/proc/self/fd/10/credentials` and `cd ~/.aws; cat /proc/self/cwd/credentials`: the kernel reads what follows
+  from the directory the descriptor is open on, or the process is in. What follows is now read as a name in a directory
+  only known at run time, and a secret directory opened on a descriptor is a secret read (`grep -r . /dev/fd/3 3<
+  ~/.aws`).
+- In a directory only known at run time, `cat credentials` asked and `cat ./credentials`, `cat x/../credentials` and
+  `cat ../credentials` didn't. `.` and `..` are folded first.
+
+### Build tools writing and loading outside the project
+
+`tsc a.ts` with no `--outDir` emits beside what the file imports, wherever it is; `bun build`'s `--entry-naming`,
+`--chunk-naming` and `--asset-naming` may lead out of the output directory, and `--asset` reads a file; ESLint's
+`-o=x` is `-o x` (optionator drops the `=`), and `--print-config FILE` and prettier's `--file-info FILE` load the
+configuration beside that file. gcc's `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH` and include paths, bun's
+`BUN_RUNTIME_TRANSPILER_CACHE_PATH` and Node's `NODE_COMPILE_CACHE`, `NODE_V8_COVERAGE` and `NODE_REDIRECT_WARNINGS` are
+sensitive.
+
+### `/dev/stdout` after a copy of a descriptor `{fd}<` opened
+
+`{ echo x >> /dev/stdout; } {fd}<.git/config >&10` was allowed with no write: `{fd}<` opens the file on descriptor 10,
+`>&10` puts the output there, and Linux opens `/dev/stdout` again as that file, for writing. A write to `/dev/stdout`
+or `/dev/stderr` is now to a file only known at run time when the script has a `{name}<` redirection or copies any
+descriptor but 0, 1 and 2 (`>&10`, `>&"10"`, `>&$fd`), as it already was for `>&3` to `>&9`.
+
+### Git's `:(optional)` hooks path, a NUL in its config, OpenSSL's variables and pnpm's shell emulator
+
+A `core.hooksPath` that starts with `:(optional)` is a hooks directory the analysis doesn't place (an `exec-config`
+finding), where it was read as a directory of that name and the hooks git ran weren't followed. A config value ends at
+a NUL, as git reads it. `OPENSSL_CONF`, `OPENSSL_MODULES` and `OPENSSL_ENGINES` load code into anything that links
+OpenSSL (`git fetch` over ssh, node), and are `sensitive-variable` findings, as are `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+`CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `NODE_TLS_REJECT_UNAUTHORIZED`, `COREPACK_*`, `BUN_CONFIG_*` and
+`BUN_INSTALL*`. With pnpm's `shell-emulator` (`shellEmulator`) set, scripts run in a shell that reads them differently,
+so they're `exec:arbitrary`.
+
+### gawk's `/inet` files are `network`, and `/dev/fd/../environ` is the environment
+
+gawk opens a socket for a file named `/inet/tcp/0/host/port`, an input file on its command line included, even under
+`--sandbox`: `awk 1 /inet/tcp/0/example.com/80` now has `network`, and so has an operand only known at run time that
+may be such a name. `/dev/fd` is a link to the process's own `/proc` directory, so `cat /dev/fd/../environ` reads the
+environment (`secrets:read`). find's starting points go on past a `)` or a `,`, which find takes as paths among them:
+`find . ')' /etc -delete` names `/etc`.
+
+### Node's `realpathSync` misplaces a link whose target holds `..`
+
+The README passed Node's `realpathSync` as `fs.realpath`. It folds a `..` in a link's target before following the links
+before it: with `out -> ../outside` and `lk -> out/../real`, it answers `<project>/real` where the kernel goes to
+`<project>/../real`. `echo x > lk/f`, `cp a lk/f` and `cat` of a link to a key were allowed, placed in the project. The
+README and THREAT_MODEL now say to pass `realpathSync.native` (or `fs.promises.realpath`), and `bash-gate/trace` uses
+it. If you copied the README's filesystem, change that line.
+
+### Rules match options by any spelling, effects of programs with no spec, and what's more than they name
+
+A deny or ask rule's option matches the program's own where the command has one of that name (`deny('git', { options:
+['-C'] })` denied `git -C x status` but allowed `git -C x commit`), any of its names where the spec doesn't know it there
+(`npm ls -g`), and one dash or two (`terraform apply -auto-approve`); terraform's `-chdir` is an option now. An
+`effects` or `outputs` rule only may match a program with no spec, as `writes` already did; a rule on `exec:file` or
+`exec:project` matches `exec:arbitrary`, and one on `network:read` matches `network`. An unknown first word may be a
+command for npm, cargo and gh as for git, a program found where the analysis can't say is no system program, and
+program names fold their compatibility forms (`ſsh`). `recommended` guards `~/go` and the conda, perl and scoop
+directories on PATH, and `terraform -install-autocomplete` writes the shell's startup files.
+
+### Write rules match the spellings Windows and macOS take for the same file
+
+A rule that may match a path (`ask` and `deny`) now ignores case in the glob as well as in the path (`~/library/launchagents`), and
+tries the path as Windows names the file: `\` as `/`, a name without the dots, spaces or NTFS stream it ends in
+(`.git./config`, `.git ::$INDEX_ALLOCATION`, `.mcp.json.`), and a drive letter (`C:/Users/u/.bashrc`) as a path that
+may be anywhere. `matchRule` reads a first word git doesn't know as a command that may be any, since it may be an alias:
+`deny('git push')` may match `git p --force`.
+
+### cargo's and rustup's configuration above the project
+
+`cargo check` was allowed as the project's own code while a `.cargo/config.toml` in a directory above ran its
+`rustc-wrapper`, a `rust-toolchain.toml` above named the cargo rustup runs, or a workspace root above brought its
+members, patches and target directory. With `fs`, a cargo command has `exec:file` when a directory above where the
+script starts holds a `.cargo/config.toml` or `config`, a `rust-toolchain` or `rust-toolchain.toml`, or a `Cargo.toml`
+with a `[workspace]`, or when the project's manifest names its workspace root. `$CARGO_HOME`'s config under HOME is the
+user's own. A harness started inside a workspace member asks for each cargo command: start it at the workspace root.
+
+### Long options by their start, and column, unexpand, strings, uniq, ps, mv and xxd as the programs read them
+
+- `column --table .env` and `unexpand --f .env` printed the file with no read: `--table` and `--first-only` weren't in
+  the specs, so each was taken for the start of an option that takes a value. Both specs now have every option, and
+  for any program a long option matched by its start no longer hides the word after it: that word is its value and an
+  operand too.
+- `strings @list` reads the files `list` names: a read only known at run time.
+- `uniq +99999999999999999999 out` writes `out`: a `+N` past `SIZE_MAX` is a file, not the old `-s N`. `_POSIX2_VERSION`,
+  under which `+3` is a file too, is a sensitive variable.
+- `ps e1234`, `ps ep1234` and `ps -p 1234 -oargs e` show a process's environment (`secrets:read`), as does `ps -e`
+  under `PS_PERSONALITY=bsd` or `CMD_ENV=bsd`, now sensitive variables.
+- `mv` and `cp` list the numbered backup (`b.~1~`) they may write, and `~` for a suffix with a `/`.
+- `xxd -ps .env out` reads `.env` and writes `out`: xxd reads `-ps` as one option, not `-p -s`.
+
+### `cp`, `mv` and `ln` with `-S` alone write a backup, and `ln` with one operand writes here
+
+`cp -S .json e package && npm test` replaced `package.json` with no write recorded: `-S` alone makes a backup. `ln` with
+one operand makes its link in the working directory, where the analysis had the operand itself.
+
+### Everyday awk and sed scripts that asked
+
+- awk: a `|` in a regular expression or a string (`awk '/foo|bar/' f`, `FS="|"`), an `@` in a string, and a `>` that
+  compares in another statement than a `print`, or inside its parentheses, no longer count as a pipe, a call by name or
+  a file written. Strings and regular expressions are left out of the search where every awk ends them alike; where
+  they may not (a `/` after `)`, `++` or `--`, a `/` in a bracket expression), the text is searched as written, as
+  before.
+- sed: a delimiter inside a bracket expression is followed (`sed 's/[^/]*$//' f`): a sed that ends the expression there
+  is left with an unclosed `[`, and runs nothing. The text of `a`, `i` and `c` is followed to the end of its line, and
+  on while a line ends in one backslash (`sed '1i header' f`); what's after it is read as commands.
+
+### Writes a spec didn't name: under `-C`, `git clone` and `init`, `gawk -i inplace`, `curl -O` and `wget`
+
+For policies with rules on `writes` or on `fs:write` and `fs:delete`:
+
+- A path a program is given after it changes directory (`git -C ../x config --file f`, `git -C ../w archive -o x.tar`,
+  `bun build --cwd ../x --outdir o`) was placed against where the script runs. It's now placed where the program is,
+  and only known at run time when that directory is. `--git-dir` is a write for a git command that writes.
+- `git clone URL DIR` writes `DIR` (or the directory named after the repository), `git init DIR` writes `DIR` (`.git`
+  with none), and `--separate-git-dir` is a write for both.
+- A git command the spec doesn't have (`git bundle create`, `checkout-index --prefix`, `pack-objects`) may match a
+  deny or ask rule on `writes`, `outputs` or `effects`, as a program with no spec does.
+- `git branch -d` and `git tag -d` have `fs:delete`, and making, moving or copying one `fs:write`.
+- `gawk -i inplace` writes the files it's given; `curl -O` and `wget` write a file named as the URL's last part is.
+- `cargo login` has `fs:write`, and `cargo logout` `fs:delete` too.
+
+### A directory read whole is a secret read when its listing holds one
+
+With `fs`, `grep -r x .`, `rg` (hidden names with `--hidden`, `-uu` or a `-g` glob that picks them), `diff -r` and `git
+grep --no-index` are `secrets:read` where the directory's listing, past `node_modules`, holds a `.env` or another secret
+file, or a git config (in `.git`, its submodules and worktrees) that holds a credential.
+
+### bun's rewrite of `npm run` in scripts, and a symlinked `.git/HEAD`
+
+bun runs a script with `npm run x` (also `yarn run`, `pnpm run`, `npx`) as `bun run x`, which runs a file or a command
+from PATH: both texts are walked. A `.git` whose `HEAD` is a symlink may not be the repository git takes, so the ones
+above it are followed too.
+
+### A `$` a brace puts before a quote stays a `$`
+
+`{$,}'s'` is `$s s` to Bash, as `$'…'` is read before braces expand; the analysis read `s s`. A `$$` there is still
+the shell's PID (`{$$,}'s'`).
+
+### A secret put in the index or a stash, and scripts in bun's own shell
+
+`git add -f .env && git diff --cached` printed an ignored `.env`, and so did `git stash -a && git stash show -p
+--only-untracked`, each allowed by `recommended`. A `git add` whose pathspec names or may match a secret file is now
+`secrets:read`, as is `git stash` with `-u`/`--include-untracked` or `-a`/`--all`: `recommended` asks about `git add
+.env`. `git add -A` and `git add -f .` name no file and stay as they were.
+
+`bun run --shell=bun <script>` runs the script in bun's own shell, which the analysis doesn't walk: it was allowed where
+the same script walked as sh asked. It's now `exec:arbitrary`. A script run with no `--shell` is still read as sh.
+
+### bun's parallel scripts, paths before scripts, bunfig preloads, and the git `--changed` runs
+
+`bun run --sequential lint b` ran the script `b` unseen, read as an argument to `lint`: `--parallel` and `--sequential`
+now run each name or glob as a script, and pnpm a `/regex/` every script it matches. `bun run ../c.ts` runs the file
+before a script of that name, and `bun run -` its input. A `bunfig.toml` `preload` (or `[test]` `root`) leading out of
+the project is `exec:file`. `bun test --changed` and `bun fmt --staged|--changed` run git, whose config is followed.
+bun's rewrite of `pnpm dlx` to `bun x` is walked, and `git read-tree`, `checkout-index` and `merge-file` rewrite the
+work tree.
+
+### A `$` in braces joined to a name across a line, and `SECONDS` as an integer
+
+- `s=.env; cat {$\` followed on the next line by `,}s` read `.env` unseen: Bash joins the lines, and the braces then
+  make `$s`. A `$` before a line continuation inside a word with braces is now a finding, as it is elsewhere.
+- `export SECONDS; SECONDS='a[$(…)]'` ran the substitution unseen: `SECONDS` has the integer attribute, and what it's
+  assigned is evaluated once a builtin has named it (`export`, `declare`, `local`, `SECONDS=1 true`). Its assignments
+  are now read as an integer's may be.
+
+### Secrets read from the directory a `cd` left, and through `..` from a symlinked one
+
+Each of these was an allow that printed a secret:
+
+- After a `cd` that may fail, the shell may still be where it was: `cd nope; cat notes`, with `notes` a symlink to
+  `.env` there, and `cd /tmp; cat mykey` from `~/.ssh`, with no filesystem at all. The directory a `cd` leaves is now
+  one of those a later read is judged from.
+- A directory a `cd` names by a pattern (`cd */; cat notes`) is each one the listings show it matches, and one reached
+  by a relative `cd` from a directory that isn't known (`cd a; cd b; cat notes`) is judged by the filesystem too.
+- From a working directory that is a symlink to a repository's subdirectory, `cat ~+/../tok.cfg`,
+  `cat "$PWD/../tok.cfg"`, `cat ../*.cfg` and `grep -r url ..` read a config git includes that holds a credential: a
+  `..` leads up from where the symlink does, for `~+`, a pattern and a directory read whole as for a plain name.
+- A pattern into what `tar` extracted (`tar -xf a.tar -C out; cat out/*`) reads secrets: what the archive holds isn't
+  known. `tar -x` itself asks under `recommended`, as before.
+
+### `bash -c - 'code'` runs the code after the dash, and a traced script can't stop its tracer
+
+A lone `-` ends a shell's options, so `bash -c - 'rm -rf /'` and `sh -ec - '…'` run the word after it: the analysis
+took the dash for the code and reported a program named `-`. `bash-gate/trace` now starts the supervisor in a session of
+its own, so a script that stops its process group (`kill -STOP 0`, `suspend -f`) no longer stops the caller, whose
+`timeout` ends the run.
+
+### `INPUTRC` changes what runs
+
+`INPUTRC=~/.ssh/id_rsa read -e x` printed the key line by line in readline's errors, and a startup file with a key
+bound to a macro ran a command at the first keystroke (`INPUTRC=p.rc read -e x`), both on a terminal. Setting
+`INPUTRC` is now a `sensitive-variable` finding, as setting `HISTFILE` or `BASH_ENV` is.
+
+### grep and rg: what they search, by a pattern, a loop, and options that take a value
+
+- A recursive read of a directory named by a pattern or by a loop's variable wasn't checked as one: `for d in ~/.ssh
+  ~/.aws; do grep -r x "$d"; done` and `grep -r x ~/.c*` were allowed, and with a filesystem so were `grep -r x *` and
+  `for d in */; do grep -r x "$d"; done` beside a directory holding `.env`.
+- An option the spec didn't know, with its value as the next word, left grep's and rg's own default out: `cd ~ && grep
+  -r --binary-files text x` searched the home directory with no directory reported. The same for an option cut short
+  (`--regex x`, `--max 1 x`). With any such option the working directory counts as searched, and the specs gain grep's
+  `-d`, `-D`, `--binary-files`, `--label`, `--group-separator`, `--exclude-from` and rg's `-r`, `-E`, `--sort`,
+  `--engine`, `--ignore-file`, `--type-add` and the separators.
+- `grep -r --exclude=x --include='*.md'` reads every file neither names, as grep takes the first of them as the rule:
+  with an `--exclude` given, `--include` no longer narrows what is read.
+- With a filesystem: rg's `.ignore`, `.rgignore` or `.gitignore` as a link to a secret (rg prints each line it can't
+  read as a glob), a worktree's excludes (in the main repository's `info/exclude`), and git's global excludes under
+  `XDG_CONFIG_HOME` when the environment given has it.
+
+### git's `--config-env` takes its value from the variable, and `-c key` alone is true
+
+`true='touch x' git --config-env=core.fsmonitor=true status` ran the variable's value, read as the harmless `true`; a
+`--config-env` value is now only known at run time. `git -c remote.origin.mirror push` pushes as a mirror and is denied.
+
+### Tokens kept in git's config are secrets
+
+`git config --list` (`--name-only` too), `git remote -v`, `git remote get-url`, `git ls-remote --get-url`, `git var -l`,
+a ref format's `%(push:remotename)`, and reading a git config (`cat .git/config`, `.git/modules/*/config`, `.gitmodules`,
+what the config includes or where `~/.gitconfig` really is, `cat .git/conf*`) print a token kept in a remote's URL, an
+`extraheader` (actions/checkout's) or a `url.<token URL>.insteadOf`. With `fs` they're `secrets:read` where the config
+holds one; without it, those that print every entry are.
+
+### A substitution after an assignment on the same command
+
+Bash makes each assignment before it expands the next, so in `c=ls; c=rm x=$($c -f victim)` the substitution runs
+`rm`. The analysis walked every substitution of a command with the values from before it, reported `ls`, and allowed
+the line. The same for `f=notes.txt; f=.env x=$(cat $f)`, which read the secret, for assignments before a command
+(`c=rm x=$(…) true`), and for the here-string or here-document of a command that only assigns. Those substitutions are
+walked again with the earlier assignments made; what they would have run with the old values is still reported too.
+
+### Arithmetic reads the variables Bash sets itself
+
+`: 'a[$(rm -rf /)]'; (( _ ))` was allowed: arithmetic took `_`, `BASH_REMATCH`, `OSTYPE`, `TERM` and the other variables
+Bash sets as unset, where it evaluates their values, subscripts and all. They're now only known at run time, but for
+those Bash keeps numbers (`OPTIND`, `SHLVL`).
+
+### `alias` with an option in code `sh` runs
+
+dash defines `alias -x echo='touch m'` after it reports `-x`, where Bash refuses it: `watch` running such code ran
+`touch` unseen. In code handed to `sh`, `alias` or `unalias` with an option is now a finding.
+
+### `bash-gate/trace`: what dash starts, and a search with no `PATH`
+
+- `dash -c 'ls'` had its `ls` refused in `enforce` mode: the tracer saw through dash as it does `bash` and `sh`, and the
+  coverage check didn't, so dash's children were matched against the wrong predictions. Both now see through it.
+- `env -i ls`, `env -u PATH ls` and `command -p ls` were refused where the run's `PATH` has no `/bin` (Fedora's
+  `/usr/local/bin:/usr/bin`): with no `PATH`, glibc and Bash search `/bin:/usr/bin`. A file found in one of those is
+  accepted when it is the same file as one in a directory of the run's `PATH`.
+
+### Arithmetic on a value given the integer attribute later, on a computed variable made ordinary, and in a quoted list's subscripts
+
+Four ways a substitution ran unseen, each allowed:
+
+- `y='a[$(cmd)]'; declare -i y; : $((y))` (and `y=y`, `${a[y]}`): the attribute leaves the value as it is, and
+  arithmetic evaluates it. Such a variable is no longer taken for a number.
+- `unset SECONDS; SECONDS='a[$(cmd)]'; : $((SECONDS))`, and `local LINENO=…`: unset or made local, a variable Bash
+  computes is an ordinary one. Both are findings. `BASH_MONOSECONDS`, which Bash 5.2 doesn't compute, is read as any
+  variable.
+- `x='b[$(cmd)]'; declare -a 'a=([x]=1)'`: a quoted list's `[x]=` is arithmetic, and is now walked.
+- `alias -p name=value` with no alias defined defines nothing in Bash 5.2: the alias is one that may be defined.
+
+### `time` after a pipe and a line break in an alias, and a word joined across a line
+
+An alias whose text starts a new line right after a `|` (`echo d | c`, with `c` a newline then `time -o file cmd`) ran
+`time` as a program, which writes its output file, where the analysis read the reserved word. A word the parser ends at
+a backslash and newline (`<(sort y)\` then `x`, one word to Bash) is now a `parse-error` finding.
+
+### awk: a `/` after `case`, `length` or `getline`, and mawk's blanks
+
+Awks disagree on a `/` in three more places, and the reader took one side: after `case`, a keyword to gawk but a
+variable to mawk, to `gawk --posix` and in a namespace (`foo::case /2; system("…"); z = 1/ 1`); after `length` with no
+parentheses, an operand to gawk and not to mawk; and after a vertical tab or a form feed, which mawk skips as blanks.
+Each hid a `system` call, a redirect or `ENVIRON` in what was taken for a regular expression or a string. A program
+with a `/` after `case`, `length` or `getline`, with a character outside a string that isn't printable ASCII, or
+with a `/` at a line's start inside parentheses, is now searched as written.
+
+### Git: cherry-pick's output file, `--shallow-file`, dry-run pushes elsewhere, and push refspecs from `-c`
+
+`git cherry-pick` and `git revert` take the log's `--output=<file>`, which they empty: it's a write. `git
+--shallow-file <file>` prints the file's first line in its error, so it's a read. `git push -n` to a URL, a path, or a
+remote that `-c` config may place keeps `network`: a dry run still reaches the repository and runs its receive-pack.
+`git -c remote.origin.mirror=true push` and `-c remote.origin.push=+main` are read as `--mirror` and a forced refspec, so
+`recommended` denies them as it does the options.
+
+### unbash 6.0.5
+
+The parser is now unbash 6.0.5, which reads operators and keywords joined across a backslash-newline as Bash does, and
+no longer reports a process substitution after `&>` or `&>>` as a parse error. No verdict moved in the tests: a
+continuation between two operator characters still asks.
+
+### More of npm's, pnpm's and bun's config is read before a script is walked
+
+A `.npmrc` key spelled with `${VAR?}` (`script-${X?}shell`), one that reads config from elsewhere (`userconfig`,
+`globalconfig`), `node-options` that may load code, a `pnpm-workspace.yaml` key spelled in a YAML escape or its
+`nodeOptions`, and a `bunfig.toml` `[run] shell` other than `"system"` were all allowed with the scripts walked as `sh`.
+`npm start` with no start script now runs `node server.js`, as npm before 12 and pnpm do.
+
+### More of the directories a `cd` may have reached
+
+A relative read is checked in the directories a `cd` named once the working directory is no longer known, and several
+ways of naming one were missed: a relative `cd` from a directory already unknown (`cd ~; cd .ssh; cat mykey`), a
+pattern (`cd ~/.ss?`), `cd -` with `OLDPWD` set, a variable's name under `cdable_vars`, and a directory put on the stack
+with `pushd -n` and gone to with `popd`. Each is remembered now; past 32 directories the shell may be anywhere, and a
+relative read asks.
+
+### `$'…'` with `\c`, characters past ASCII, and a tilde after a quoted `:` read as Bash reads them
+
+In `$'…'`, `\c` takes the backslash after it as its character, so `$'\c\x{41}'` is a control character and `x{41}`,
+not `x41`. A `\u` or `\U` past ASCII is only known at run time, since whether Bash writes the character or the escape's
+own text (`é`) isn't settled by the locale alone, and so are bytes that aren't UTF-8 (`$'\xff'`), which Bash
+passes as they are. A word shaped like an assignment expands a tilde after any unquoted `:`, whatever comes before it:
+`echo a='q':~/b` and `echo a="$x":~` now count as only known at run time, as `echo a=x:~/b` already did.
+
+### bun's scripts are read as Bash too, `time` in code dash runs, and git's `tar.<format>.command`
+
+bun runs package scripts with `bash -c` where bash is on PATH, which expands no alias and finds a function before a
+special builtin: `"eval() { git push --force origin main; }; eval echo ok"` was allowed. They're now walked both ways.
+`time` in code `sh` runs is a finding (dash runs the program, which writes its `-o` file), and `tar.<format>.command`
+is code git runs for `git archive`. The tracer reads a wrapper's `-c` only right after its file (`flock f -c CODE`).
+
+### pnpm installs before it runs where nothing is installed
+
+With `fs`, `pnpm test`, `pnpm run` and `pnpm exec` have `network` and `fs:write` where there's no
+`node_modules/.modules.yaml`, as pnpm 11 installs first, and the project's install scripts are walked.
+
+### `declare` with a subscript in a word only known at run time
+
+`declare "a[$x]=1"` expands the subscript, so code in `$x` runs. The analysis checked the subscript only in a word it
+knew whole. A subscript that goes on into a run-time value is now a `dynamic-script` finding, and one written before a
+run-time value (`declare "a[\$(ls)]=$x"`) is walked as code. Both commands asked before, for the word itself, so no
+verdict moves from allow.
+
+### A line continuation inside quotes in backquotes
+
+Bash joins a backquoted body's continued lines before it reads anything in it, quotes included: `` `ls 'r\`` and a
+newline then `` s'` `` runs `ls rs`. The analysis read the quoted text with the line break in it.
+
+### eval's redirections are opened, and its code runs with them
+
+`eval 'echo x' > .git/hooks/pre-commit`, `eval > ~/.bashrc` and `eval cat < .env` were allowed with no write or read:
+the redirections on `eval` were dropped. They're now opened as a group's are, with no code or empty code too, and the
+commands in its code write and read them.
+
+### Read an alias's text word by word, as Bash's parser does
+
+An alias's text is now read as Bash 5.2 reads it: as input of its own, with the extra space Bash reads once at the end
+of a text, a word looked up after a blank-ending text only by how the outermost text ending there ends, a quoted word
+never looked up and the next one still, a `&>` target looked up, and an alias whose text is still being read left alone
+only while it is. `alias v=q q='env '` then `v cat .env` was read as `echo .env` with `alias cat=echo`, where Bash runs
+`env cat .env`. Text this can't follow (a comment that runs on past the command, `case`, `((`, a blank-ending text whose
+lookup reaches the next command on the line) is an `unknown-alias` finding.
+
+### Secrets the filesystem shows, after a `cd` that may fail and in a directory just copied
+
+With a filesystem given, two reads of a secret went unreported:
+
+- After a `cd` that may fail (`cd src; …`, `cd src || exit; …`, `pushd src; …`) the working directory isn't known, and
+  no listing was read and no symlink followed, even for an absolute path: `cd src; cat ../config/*` beside
+  `config/secrets.yml`, `cd docs; cat notes` with `notes` a link to `.env`. Each read is now also judged from every
+  directory the shell may be in, and from the root for a path that names its own.
+- A glob into a directory the script had just copied or moved was matched against the listings from before, which
+  show nothing there: `mv config cfg; cat cfg/*`, `cp -r config c2; cat c2/*`. A copy or a move (`cp`, `mv`, `rsync`,
+  `install`, `ln`) of a directory that holds a secret by its listing, or whose listing isn't known, now marks what it
+  writes, and a glob under that is `secrets:read`.
+
+### A read-only variable keeps its value
+
+After `readonly x` or `declare -r x`, a later assignment, `declare x=…`, `local x=…`, `export x=…` or `unset x` fails
+and leaves `x` as it was: the analysis now reads `x` with the value it had when it became read-only, where it took the
+new one. `x=rm; readonly x; declare x=echo; $x -rf /` is `rm`. The `sensitive-variable` finding stays.
+
+### `covers` and `predicting` match words that may split without backtracking
+
+Matching a process against an invocation with many words that may split (`cmd $x $x $x … Z`) tried every way to share
+the process's arguments among them. With 11 such words and 40 arguments, an allowed script kept `bash-gate/trace` busy
+past its `timeout`, with the traced processes held at their exec. The match is now one pass per word.
+
+### A line continuation inside an operator
+
+Bash takes a backslash and newline out before it reads an operator; the parser reads the operator first.
+
+- `(` and `(` joined across a line are `((` to Bash: `echo='a[$(cat .env)]'` followed by a subshell written that way
+  evaluated `echo` as arithmetic and ran the substitution, where the analysis saw a subshell running `echo`. The same
+  for `$(` and `(`.
+- `<<` and `-EOF` joined across a line are `<<-EOF`: the here-document ended at the indented `EOF`, and the lines
+  after it ran as commands the analysis read as its body.
+- A `$` joined to a name across a line in a here-document expanded that variable, a secret's too.
+
+Each is now a `parse-error` finding, wherever in the code it is.
+
+### `env` and `sudo` stop reading options at an assignment
+
+`env A=1 -uX/y echo hi` runs the file `-uX/y`: GNU env's options end at the first word that isn't one, an assignment
+included. The analysis read `-u` as an option and the command as `echo hi`, and allowed it.
+
+### Variables of gawk, man, groff, gh, cargo and bun that run, read or write
+
+Each was allowed set before a command `recommended` allows, and is now a sensitive variable:
+
+- `GAWK_PERSIST_FILE`: gawk loads the functions and variables kept in the file, and writes it.
+- `MANPATH`, `MANROFFOPT`, `MANROFFSEQ`, `MANSECT`, `MAN_*`, `GROFF_*` and `INFOPATH`: `git help` shows a page through
+  man and groff, which may include any file (`.so`), run a command in unsafe mode (`-U`), or run another `troff`.
+- `GH_TELEMETRY*`: the host gh reports to. `XDG_STATE_HOME`: where gh writes its state.
+- `__CARGO_*`: cargo's fix mode connects to the hosts it names and runs its first word as the compiler.
+- `BUN_JSC_*` and more of bun's (`BUN_TMPDIR`, `BUN_CRASH_REPORT_URL`, `BUN_TCC_OPTIONS`, …), ssh's `SSH_SK_HELPER` and
+  `SSH_SK_PROVIDER`, the resolver's `LOCALDOMAIN`, `RES_OPTIONS` and `HOSTALIASES`, and Bash's `BASH_XTRACEFD`.
+
+### `declare`'s temporary values, quoted lists and nested subscripts, and getopts' OPTARG
+
+`X=rm; X=ls declare -gx X; $X -rf /` and `f() { X=ls declare -x X; }; X=rm; f; $X -rf /` were allowed, reading `ls`:
+`-g` with no value keeps no temporary value, and a function's own `declare` makes a local that keeps nothing.
+`declare -a 'B=($(rm -rf /))'` runs what the quoted list holds, process substitutions too (`'B=(a<(rm -rf /)b)'`), and `declare 'a[c[0]]=v'` (also before a command in an
+alias's text) assigns an element. `getopts` sets OPTARG and OPTIND, through a nameref if either is one.
+
+### Operands after an option, awk's words after its program, and more spellings of a cargo workspace
+
+- `allow('docker ps')` allowed `docker -H ps run --privileged x`, which runs `run`: with no spec, the option's value was
+  read as the first operand. An allow rule on a program's first operands no longer matches with an option before them,
+  and a deny or ask rule matches its operands in order with other words between (`docker compose -f a.yml down`).
+- A rule on `writes` or `outputs` missed `curl "-o$p" URL`, `sort "$o" in` and `git archive "--output=$p" HEAD`, where
+  a word only known at run time may be the option and its value in one. For a program with an option that writes, and
+  for `find`, such a word may name any file.
+- `touch ./-v && awk 1 -v .env` printed `.env` under `recommended`: awk's options end at its program, and the words
+  after it are the files it reads, whatever they start with.
+- `TAR -C sub -cf ../.bashrc .` (tar by another spelling of its name) had its archive placed under `sub`: tar opens
+  it from where it started, under any name its spec has.
+- A cargo workspace root above the project is also found written as `workspace.members = […]`, `workspace = { … }` or
+  under a quoted key, a manifest's own `workspace = "…"` inside an inline table, and above where the project really is
+  when it's reached through a symlink.
+- `recommended` asks about writes to `.vscode/mcp.json`, which names the MCP servers the editor starts.
+
+### A pattern after a `cd` that may have failed, and more of git's files as links
+
+- `cd ~/.ssh; cat my*` was allowed: the directories a `cd` may have reached were checked for a plain name, not for a
+  pattern. `cd ~; cd .config; cd gcloud; cat credentials.db` was allowed too, as a relative `cd` was followed one step
+  from a directory already guessed; it is followed three.
+- A logical `cd` whose way can't be told (a dangling link before a later `..`) leaves the shell anywhere, and a relative
+  read after it asks.
+- With a filesystem: a config key that names a file (`blame.ignoreRevsFile = revs.txt`) is checked where a link in the
+  project leads, and `.git/info/attributes`, `.git/info/exclude` and a stopped rebase's `git-rebase-todo` and `done`
+  are among git's own files that mustn't be links to another.
+
+### More secret files, Windows spellings of them, and curl's options by either name
+
+- Files further down in `~/.kube` and `~/.ssh` (`~/.kube/configs/prod.yaml`, `~/.ssh/keys/github`) weren't secrets:
+  only the first level was matched.
+- `.env.`, `.env::$DATA` and a name with a blank after it are the file itself on Windows, and weren't matched.
+- `.env-production`, `.env_local` and `prod.env` are `.env` variants; `example.env` and `.env-example` are templates.
+  Also new: `~/.config/containers/auth.json`, `~/.config/helm/registry/config.json`, `~/.gemini/oauth_creds.json`,
+  `~/.bundle/config`, pip's `pip.conf`, `~/.nuget/NuGet/NuGet.Config` and `~/.mylogin.cnf`.
+- A rule on curl's `-k` didn't match `--insecure`, nor `--proxy` `-x` (and so for `-H`, `-u`, `-L`, `-d`, `-X`): the
+  spec listed each name apart.
+- `kubectl cp pod:/x /etc/x` names the local file it writes, and the one it reads.
+- `secrets:print`: `${TOKEN:0}`, `${TOKEN:0:${#TOKEN}}` and a replacement that isn't a mask (`${TOKEN/#/}`) print the
+  secret whole.
+
+### A recursive `cp` writes through symlinks in its destination, `cp -rL` reads what its symlinks lead to, and tar, curl, wget, rsync, zip and dd name more of what they do
+
+With `fs`, `cp -r p/d .` onto a `d` that holds a symlink to `~/.bashrc` writes the file it leads to, and `cp -rL keys
+copy` copies a key a symlink in `keys` leads to: both were allowed. tar reads long options by a unique prefix and its
+old-style letters with their values (`tar cfI a.tar 'cmd'`), and knows `--rsh-command`, `--index-file`, `-g`, `-X` and
+what changes an archive in place; curl `--libcurl`, `--stderr`, `-w '%output{f}'` and the files `@f` values read;
+wget `--use-askpass`, `--config` and its cookie and log files; rsync `RSYNC_RSH`, `--write-batch` and
+`--remove-source-files`; zip `--unzip-command` and `-m`; dd an operand only known at run time. An option tar, curl,
+wget, rsync or zip doesn't know may run code. `TAR_OPTIONS`, `RSYNC_RSH`, `RSYNC_CONNECT_PROG`, `WGETRC`, `CURL_HOME`
+and `ZIPOPT` are sensitive.
+
+### A filesystem's unknown answers that were read as "nothing there"
+
+- Where a filesystem that has `realpath` answered `undefined` for a file, three checks took that as no link: a file in
+  a directory read by a pattern or recursively (`cat docs/*` with `docs/notes` a link to a key), git's own files
+  (`.git/MERGE_MSG`), and a project's own `Cargo.toml` it couldn't read. Each is now a link that may lead to a secret,
+  an `unknown-file` finding, or a manifest that may name a workspace. A `snapshot` of the project without the real
+  paths of its links no longer allows what a complete one asks about.
+- A loop of symlinks or a name too long (`ELOOP`, `ENAMETOOLONG`) made `check` throw on files a repository can hold.
+  They're unknown answers now, and the command asks.
+- A path under `/dev`, `/proc` or `/sys` is never read: `git config -f /dev/zero --list` had the filesystem read a
+  device.
+
 ## bash-gate@0.5.2
 
 ### Git after `git add` lists the work tree without what `.gitignore` ignores
