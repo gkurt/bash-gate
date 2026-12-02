@@ -1035,6 +1035,8 @@ class Walker {
   writes = 0;
   /** Whether git may have rewritten the work tree, for project code run after it without a filesystem to follow. */
   rewritten = false;
+  /** Where the script copied or moved a directory that holds secrets, or may: the copy holds them under another name. */
+  secretTrees = new Set<string>();
   /** Code in strings by its text: walked again, it defines the same functions, so what it does settles. */
   scripts = new Map<string, ParsedScript>();
   /** What the whole script may write, for code that runs alongside the rest. */
@@ -4227,6 +4229,11 @@ class Walker {
         continue;
       }
       const parts = pattern.split('/').filter(Boolean);
+      // Under a directory the script copied or moved secrets into, which the listings don't show: `mv config c; cat c/*`.
+      if ([...this.secretTrees].some((tree) => this.under(parts, tree))) {
+        held.add(arg.pattern);
+        continue;
+      }
       const known = [...family, `${cwd}/.git/config`, `${cwd}/.git/config.worktree`, `${cwd}/.gitmodules`];
       const suspects = known.filter((path) => globFits(parts, path));
       // One that may reach into a `.git` is matched against the listings.
@@ -4377,6 +4384,36 @@ class Walker {
       paths = next;
     }
     return paths;
+  }
+
+  /** Whether a glob, as its parts, may match something under `tree`. */
+  under(parts: readonly string[], tree: string): boolean {
+    const depth = tree.split('/').filter(Boolean).length;
+    return depth < parts.length && globFits(parts.slice(0, depth), tree);
+  }
+
+  /**
+   * A copy or a move of a directory that holds secrets by its listing, or of one that isn't known, or of what an
+   * earlier one made: what it writes holds them too (`secretTrees`).
+   */
+  carriesSecrets(program: string | null, parsed: Parsed, writes: Arg[], ctx: Context, call: Call): void {
+    const files = this.files;
+    const cwd = call.cwd;
+    if (!files?.lists || !cwd?.startsWith('/') || writes.length === 0 || !/^(cp|mv|rsync|install|ln)$/.test(program ?? '')) return;
+    const place = (arg: Arg) => (arg.kind === 'static' ? resolvePath(cwd, arg.value, call.home)?.replace(/(?<=.)\/+$/, '') : undefined);
+    const carried = parsed.positionals.some((arg) => {
+      const path = place(arg);
+      if (path === undefined) return false;
+      if ([...this.secretTrees].some((tree) => path === tree || path.startsWith(`${tree}/`))) return true;
+      const names = files.readDirectory(path);
+      if (names === null) return false;
+      return names === undefined || this.listingHolds(path, true, [], this.gitConfigFamily(cwd, call), ctx, call);
+    });
+    if (!carried) return;
+    for (const arg of writes) {
+      const path = place(arg);
+      if (path !== undefined) this.secretTrees.add(path);
+    }
   }
 
   /**
@@ -5779,10 +5816,23 @@ class Walker {
       return dir === undefined ? [] : [{ kind: 'static', value: dir }];
     });
     const unsure = new Set<string>();
+    this.carriesSecrets(program, parsed, writes, ctx, call);
     const realpaths = this.files ? this.realpaths([...parsed.positionals, ...reads, ...writes, ...globbed], ctx, call, unsure) : undefined;
     const held = this.files ? this.secretHolders(program, parsed, reads, realpaths, ctx, call) : undefined;
     const redirectedReads = [...call.reads, ...ctx.reads];
     if (this.readsSecrets(program, argv, parsed, redirectedReads, call, realpaths, held, unsure)) effects.add('secrets:read');
+    // Where the shell is isn't known (`cd src; cat ../docs/*`): what the filesystem shows from each directory it may
+    // be in, and from the root for a path that names its own.
+    if (this.files && call.cwd === undefined) {
+      const places = ['/', ...(call.entered ?? []).filter((dir) => dir.startsWith('/') && !/[*?[]/.test(dir))];
+      for (const cwd of new Set(places)) {
+        const there = { ...call, cwd };
+        const unsureThere = new Set<string>();
+        const real = this.realpaths([...parsed.positionals, ...reads, ...writes, ...globbed], ctx, there, unsureThere);
+        const heldThere = this.secretHolders(program, parsed, reads, real, ctx, there);
+        if (this.readsSecrets(program, argv, parsed, redirectedReads, there, real, heldThere, unsureThere)) effects.add('secrets:read');
+      }
+    }
     // A secret it only expands in part (`echo ${#GITHUB_TOKEN}`) it doesn't print whole, unless it reads one otherwise.
     const whole =
       !call.partial || this.readsSecrets(program, argv, parsed, redirectedReads, { ...call, secrets: undefined }, realpaths, held, unsure);

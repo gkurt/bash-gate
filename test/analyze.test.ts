@@ -1710,3 +1710,67 @@ describe("the manual's macro files in the home directory", () => {
     expect(decision('echo x > notes.txt', {})).toBe('allow');
   });
 });
+
+describe('secrets the filesystem shows, from a directory that may not be the one', () => {
+  const files: Record<string, string> = {
+    '/repo/.env': 'FAKE_TOKEN=ab-cd.ef',
+    '/repo/config/secrets.yml': 'api_key: FAKE',
+    '/repo/config/app.yml': 'a: 1',
+    '/repo/src/a.ts': '',
+    '/repo/docs/readme.md': '',
+    '/repo/notes.txt': '',
+    '/h/.aws/credentials': 'x',
+  };
+  const links: Record<string, string> = { '/repo/docs/notes': '/repo/.env', '/repo/awsdir': '/h/.aws' };
+  const dirs = new Set(
+    Object.keys(files).flatMap((path) => path.split('/').map((_, index, parts) => parts.slice(0, index).join('/') || '/')),
+  );
+  const real = (path: string): string => {
+    const link = Object.keys(links).find((from) => path === from || path.startsWith(`${from}/`));
+    return link === undefined ? path : real(links[link] + path.slice(link.length));
+  };
+  const fs = {
+    readFile: (path: string) => files[real(path)] ?? null,
+    realpath: (path: string) => (real(path) in files || dirs.has(real(path)) ? real(path) : null),
+    readdir: (path: string) => {
+      const dir = real(path);
+      if (!dirs.has(dir)) return null;
+      const under = `${dir === '/' ? '' : dir}/`;
+      const names = [...Object.keys(files), ...Object.keys(links)].filter((each) => each.startsWith(under));
+      return [...new Set(names.map((each) => each.slice(under.length).split('/')[0]!))];
+    },
+  };
+  const decisions = (sources: string[]) =>
+    sources.map((source) => [source, check(source, recommended, { cwd: '/repo', fs, env: { HOME: '/h' } }).decision]);
+  const all = (sources: string[], decision: string) => sources.map((source) => [source, decision]);
+
+  test('after a `cd` that may fail, listings and symlinks still count', () => {
+    const asks = [
+      'cd src; cat ../config/*',
+      'cd src || exit; cat ../config/*',
+      'cd src; cat /repo/config/*',
+      'cd docs; cat notes',
+      'cd src; cat ../docs/notes',
+      'cd src; cat /repo/awsdir/credentials',
+      'cd src; echo "$(< ../docs/notes)"',
+    ];
+    expect(decisions(asks)).toEqual(all(asks, 'ask'));
+    const allows = ['cd src; cat a.ts', 'cd src; cat ../notes.txt', 'cd docs; cat readme.md', 'cd src; ls'];
+    expect(decisions(allows)).toEqual(all(allows, 'allow'));
+  });
+
+  test('a directory copied or moved holds its secrets under the new name', () => {
+    const asks = [
+      'mv config cfg; cat cfg/*',
+      'cp -r config c2; cat c2/*',
+      'mv config docs; cat docs/*/*',
+      'cp -R config docs; cat docs/config/*',
+      'mv config/ docs/; cat docs/config/*',
+      'mv docs d; cat d/*',
+      'mv config a; mv a b; cat b/*',
+    ];
+    expect(decisions(asks)).toEqual(all(asks, 'ask'));
+    const allows = ['mkdir -p build && cp notes.txt build/ && cat build/*', 'cp -r src s2; cat s2/*', 'cp -r config c2; cat src/*'];
+    expect(decisions(allows)).toEqual(all(allows, 'allow'));
+  });
+});

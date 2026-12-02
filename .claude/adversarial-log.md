@@ -2196,3 +2196,13 @@ Confirmed and fixed:
 Agreeing: special variables as a command's name; arithmetic and nested `${…:=…}` in words; compound commands' redirections, walked before the body; a function definition's redirections, which do see the temporary values; pipelines, subshells, `&`, `coproc` and `lastpipe`.
 Not tried by the reviewer: `select`; `${x@P}` and `${!p}` holding `:=`; `BASH_ENV` set by `:=` before a child shell.
 Costs: none found.
+
+## Round 154: a secrets file read without being named, with a filesystem (thirteenth loop), 2026-12-02, see commit
+The reviewer (Opus) built a fake project and HOME (`r154/probe.sh`, `run.sh`) and went through the options of some sixty programs that take a file. 2 new tests in `test/analyze.test.ts`, 20 commands.
+Confirmed and fixed (both need `fs`; each printed the fake secret):
+- After a `cd` that may fail, `call.cwd` is undefined, and `realpaths` and `secretHolders` returned nothing: no listing read, no symlink followed, even for an absolute path. `cd src; cat ../config/*` (beside `config/secrets.yml`), `cd src || exit; …`, `pushd src; …`, `cd docs; cat notes` (a link to `.env`), `cd src; cat /abs/awsdir/credentials`, `cd src; echo "$(< ../docs/notes)"` → allow. The same with `&&` asked. → Each read is judged again from every directory in `call.entered` that is a plain absolute path, and from `/`.
+- A glob into a directory the script copied or moved: `mv config cfg; cat cfg/*`, `cp -r config c2; cat c2/*`, `mv config docs; cat docs/*/*` → allow, since the listings from before show nothing there. → `carriesSecrets`: a `cp`, `mv`, `rsync`, `install` or `ln` with an operand that is a directory holding a secret by its listing (`listingHolds`), one whose listing isn't known, or one under an earlier such write, records what it writes in `secretTrees`; a glob under one of those is held.
+Agreeing: every option-borne file tried in coreutils, grep, find, jq, rg, git, npm, kubectl, helm and terraform asks; `env -C`, `git -C`, `CDPATH`, `/proc/self/cwd`, `/dev/fd`; every spelling of the names; existing symlinks with a known directory; copies and renames of a named secret.
+Not fixed, noted: a relative read from a directory entered by a pattern or a guess (`cd */; cat x`) is judged by names only, as before. `tar -x` and `unzip` into a directory, then a glob there.
+Costs: none in the reviewer's list or the tests: `mkdir -p build && cp notes.txt build/ && cat build/*` and `cp -r src s2; cat s2/*` are allow. Seen and left: `wc -c config/*` and `file config/*` ask though they print no contents.
+Seen again, open: round 87 (`git add -A && git diff --cached` prints a tracked secret); `pnpm config list`, unchecked without pnpm.
