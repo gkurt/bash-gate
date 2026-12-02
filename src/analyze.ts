@@ -5647,12 +5647,10 @@ class Walker {
       const at: [number, number] = [named.index, named.index + named[0].length];
       this.finding(ctx, 'parse-error', "A descriptor's variable with a subscript Bash expands, which the parser read as a word", at);
     }
-    // Bash ends an extglob group at the `)` that balances it, also one inside `${…}` or backquotes, where the parser
-    // reads on to the `}`: in `[[ a == @(${x:-)} ]] ; ls #) ]]` Bash runs `ls`, which the parser took into the pattern.
-    const group = /[?*+@!]\([^\n]*(?:\$\{[^}\n]*\)|`[^`\n]*\))/.exec(joined);
+    const group = extglobSplit(joined);
     if (group) {
-      const at: [number, number] = [group.index, group.index + group[0].length];
-      this.finding(ctx, 'parse-error', 'A `)` inside an expansion in an extglob group, where Bash ends the group', at);
+      const at: [number, number] = [Math.min(group[0], code.length), Math.min(group[1], code.length)];
+      this.finding(ctx, 'parse-error', 'An expansion in an extglob group, which Bash ends at the `)` that balances it', at);
     }
     const split = /[()<>&|;]\\\n(?:\\\n)*[()<>&|;]|<<\\\n(?:\\\n)*-|\$\\\n|[\d}]\\\n(?:\\\n)*[<>]/.exec(code);
     if (!split) return;
@@ -6906,6 +6904,37 @@ function decodePrompt(text: string): { text: string; dynamic: boolean } {
     return escape;
   });
   return { text: decoded, dynamic };
+}
+
+/**
+ * Where `code` has an extglob group (`@(…)`, `!(…)`, `+(…)`, `*(…)`, `?(…)`) that Bash and the parser may end at
+ * different places. Bash counts parentheses, minding only quotes, backslashes and backquotes: a `)` inside `${…}` or
+ * `$(case a in a) …)` ends the group, and what follows on the line is commands. The parser matches the braces and
+ * reads the substitution as code, so in `[[ a == @(${x:-)} ]] ; ls #) ]]` it takes `ls` into the pattern. A group as
+ * Bash reads it may hold a `${name}` with nothing in it to close or quote; any other expansion, a backquote or a line
+ * break in it is where they may part.
+ */
+function extglobSplit(code: string): [number, number] | undefined {
+  for (const opening of code.matchAll(/[?*+@!]\(/g)) {
+    let depth = 0;
+    let end = code.length;
+    for (let i = opening.index + 1; i < code.length; i++) {
+      const c = code[i]!;
+      if (c === '\\') {
+        i++;
+      } else if (c === "'" || c === '"' || c === '`') {
+        for (i++; i < code.length && code[i] !== c; i++) if (c !== "'" && code[i] === '\\') i++;
+      } else if (c === '(') {
+        depth++;
+      } else if (c === ')' && --depth === 0) {
+        end = i + 1;
+        break;
+      }
+    }
+    const group = code.slice(opening.index, end).replaceAll(/\$\{[\w@#!*?:%^,.~+\-=/[\] ]*\}/g, '');
+    if (/\$[{([]|[<>]\(|`|\n|\$['"]/.test(group)) return [opening.index, end];
+  }
+  return undefined;
 }
 
 /**

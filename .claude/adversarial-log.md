@@ -2149,3 +2149,12 @@ The user chose to fix them. 19 escapes cases; one existing case moved from ask t
 - sed: a delimiter in a bracket expression no longer stops the reading: a sed that ends the expression there has an unclosed `[`, an error before it runs anything. The text of `a`, `i` and `c` runs to its line's end, and on while a line ends in one backslash; two are left unfollowed.
 Checked in sed 4.9 and gawk 5.2 in a sandbox: the allowed forms wrote no file and started nothing; `1i\`, `header\`, `e touch m` inserted all three lines; `1c\` with `s/x/y/w ../out2` as continued text wrote nothing; gawk reads `/` after `)` and after `print` as an expression's start.
 Still asks: `sed -n 1p *.md` (a file named `-i.md` would be an option); a `print > "file"` of any name.
+
+## Round 150: where a word ends, the parser against Bash 5.2 (thirteenth loop), 2026-12-02, see commit
+The reviewer (Opus) ran nine case files statically and for real, and three under the tracer. 8 new escapes cases, 1 script in `test/scripts.ts`.
+Confirmed and fixed:
+- Round 143's check wanted no `}` between `${` and the `)`: `[[ a == @(${x:-'}')} ]] ; touch m1 #) ]]` → allow with no `touch` known, and Bash ran it. Also `"}"`, `\}`, `$'}'`, a nested `${y}`, `${x/'}'/)}`, a raw line break in the `${`, a quote across lines, with `&&`, in an assignment and a plain word after `shopt -s extglob`, and in `eval`. `rm -rf ~` and `curl … | sh` in the payload's place were allow.
+- A substitution in a group: Bash counts `(` and `)` raw and doesn't read `$(…)`, `<(…)` or `>(…)` as code there, so `[[ a != @($(case a in a) echo b;; esac) ]] && touch m1 #) ]]` ends the group at the pattern's `)`; the parser reads the substitution whole. Also with a comment or a here-document holding the `)`. → Both: each extglob opening is read as Bash reads it (`extglobSplit`: raw count, minding quotes, backslashes and backquotes), and a group holding an expansion other than a `${name}` with nothing to close or quote, a backquote, `$'`, `$"` or a line break is a `parse-error` finding.
+Agreeing: `${…}` in double quotes with every quoting of `}`; `$'…'` and `$"…"`; `case`, comments and here-documents in `$(…)` and `<(…)` outside a group; nested backquotes; brace expansion; `#` in words; arithmetic and subscripts; `[[ =~ ]]` in every case tried.
+Not tried by the reviewer: `(( … $(case …) ))`, `a[$(case …)]=1`, a here-document inside `${…}`.
+Costs: an extglob group with a substitution or a quoted expansion in it asks (`@($(ls)|x)`).

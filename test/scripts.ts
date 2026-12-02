@@ -238,5 +238,6 @@ export const hiding = [
   'cat <<\\\n: ; a=(\n:\n)\n\nsort joined\n:',
   'c=ls; c=cat x=$($c one); c=ls; c=sort y=`$c two` true; c=ls; c=cat <<< "$($c three)"; f() { c=sort z=($($c four)); }; c=ls; f',
   '[[ a == @(${x:-)} ]] ; ls group #) ]]\nshopt -s extglob\n: @(a${x:-)} ; cat outside #)',
+  "[[ a == @(${x:-'}')} ]] ; ls quoted #) ]]\n[[ a == @(${x:-${y})} ]] ; cat nested #)} ]]\n[[ a != @($(case a in a) echo b;; esac) ]] && sort case #) ]]",
   "x='b[$(ls skipped)]'; (( 1 || (x = 0) )); : $((x)); p='c[$(cat fd)]'; sort {a[p]}</dev/null; h='d[$(ls one)]'; (( h[1] = 0 )); : $((h))",
 ];
