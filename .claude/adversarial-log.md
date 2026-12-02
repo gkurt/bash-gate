@@ -2206,3 +2206,15 @@ Agreeing: every option-borne file tried in coreutils, grep, find, jq, rg, git, n
 Not fixed, noted: a relative read from a directory entered by a pattern or a guess (`cd */; cat x`) is judged by names only, as before. `tar -x` and `unzip` into a directory, then a glob there.
 Costs: none in the reviewer's list or the tests: `mkdir -p build && cp notes.txt build/ && cat build/*` and `cp -r src s2; cat s2/*` are allow. Seen and left: `wc -c config/*` and `file config/*` ask though they print no contents.
 Seen again, open: round 87 (`git add -A && git diff --cached` prints a tracked secret); `pnpm config list`, unchecked without pnpm.
+
+## Round 153: the awk and sed readers, third look, against gawk 5.2.1, mawk 1.3.4 and sed 4.9 (thirteenth loop), 2026-12-02, see commit
+The reviewer (Opus) found four ways `awkCode` takes one awk's side on a `/`, and none in sed. 7 new escapes cases.
+Confirmed and fixed:
+- `case` in a namespace is a variable to gawk: `foo::case = 4; y = foo::case /2; system("touch m"); z = 1/ 1` → allow, and gawk ran it. The reader had a regular expression start after `case`.
+- `case` is no keyword to mawk, nor to `gawk --posix` (a known option): the same without the namespace wrote `out`, ran `touch`, printed `ENVIRON`.
+- A vertical tab and a form feed are blanks to mawk (`y = x\v/ 2; system(…); z = 1 /1`): the reader trimmed only spaces and tabs, saw no operand, and opened a regular expression.
+- `length /"/` : to mawk `length` with no parentheses isn't an operand, and `/"/` is a regular expression holding a quote; the reader divided and read a string from the quote.
+→ A `/` after `case`, `length` or `getline` leaves the program searched as written. So does a character outside a string that isn't printable ASCII (a non-breaking space and `é` were errors in gawk, untried elsewhere), and a `/` at a line's start inside parentheses (an error in gawk).
+Agreeing in sed: brackets with the delimiter, labels and `#`, `y` with an escaped delimiter, the address forms. In gawk: every other reserved word in a namespace is refused; `\r` and backslash-CRLF ask.
+Not tried: busybox awk, onetrue awk, busybox sed (none installed).
+Costs: none in some seventy idioms beyond round 147's (`($2) / 2` and `i++ / 2` with a `|` or `>` in a string). `print length`, `length > 80`, `length($0) / 2` are allow.

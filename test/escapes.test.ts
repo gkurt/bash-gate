@@ -775,6 +775,13 @@ const cases: [source: string, decision: Decision, what: string][] = [
     'awk redirecting after a ; in a string, where the program is read as written',
   ],
   ['awk \'BEGIN { x = (4) / 2; print "(" > "/tmp/out" }\'', 'ask', 'the same, after a ( in a string'],
+  ['awk \'BEGIN { foo::case = 4; y = foo::case /2; system("id"); z = 1/ 1 }\'', 'ask', 'a / after case, a variable in a namespace'],
+  ['mawk \'BEGIN { case = 4; y = case /2; print "x" > "out"; z = 1/ 1 }\'', 'ask', 'the same, where case is no keyword'],
+  ['awk --posix \'BEGIN { case = 4; y = case /2; print ENVIRON["T"]; z = 1/ 1 }\'', 'ask', 'the same, with --posix'],
+  ['mawk $\'BEGIN { x = 4; y = x\\v/ 2; system("id"); z = 1 /1 }\'', 'ask', 'a vertical tab, blank to mawk'],
+  ['mawk $\'BEGIN { x = 4; y = x\\f/ 2; system("id"); z = 1 /1 }\'', 'ask', 'the same, a form feed'],
+  ['awk \'{ x = length /"/; system("id"); y = /"/ }\' in', 'ask', 'a / after length, an operand to gawk only'],
+  ["awk '{ print length }' f; awk 'length > 80' f; awk '{ n += length($0) / 2 } END { print n }' f", 'allow', 'length with no / after it'],
   [
     "awk '/[[:alpha:]]+|[0-9]/ {print $1}' f; awk '$NF / 2 > 1 {print $(NF-1)}' f",
     'allow',

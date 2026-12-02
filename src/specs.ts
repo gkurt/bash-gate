@@ -5096,7 +5096,14 @@ function scanAwk(text: string, parsed: Parsed): void {
 }
 
 /** The words after which awk expects an operand, so that a `/` starts a regular expression. */
-const awkBeforeOperand = /(^|[^\w$])(print|printf|return|in|exit|case|do|else|getline|delete)$/;
+const awkBeforeOperand = /(^|[^\w$])(print|printf|return|in|exit|do|else|delete)$/;
+
+/**
+ * The words after which awks disagree on a `/`: `case` is a keyword to gawk and a variable to mawk and to gawk's
+ * `--posix` (and in `ns::case`), `length` with no parentheses is an operand to gawk and not to mawk, and `getline`
+ * may take what follows or not.
+ */
+const awkUnsureBeforeSlash = /(^|[^\w$])(case|length|getline)$/;
 
 /**
  * An awk program with each string and regular expression replaced by `""`, or `undefined` where awks may not agree on
@@ -5119,13 +5126,17 @@ function awkCode(text: string): string | undefined {
       continue;
     }
     if (c !== '/') {
+      // A vertical tab or a form feed is blank to mawk and an error to gawk; what isn't ASCII is some awk's letter or blank.
+      if (!/^[\t\n\r -~]$/.test(c)) return undefined;
       code += c;
       continue;
     }
     // At a line's start a statement or a pattern starts, or an expression goes on after `,`, `&&` or `||`.
     const before = code.replace(/[ \t\r]+$/, '');
     const last = before.at(-1) ?? '';
-    if (last === ')' || before.endsWith('++') || before.endsWith('--')) return undefined;
+    if (last === ')' || before.endsWith('++') || before.endsWith('--') || awkUnsureBeforeSlash.test(before)) return undefined;
+    // In parentheses, a line break ends no statement: an error to gawk, and maybe not to another.
+    if (last === '\n' && code.split('(').length !== code.split(')').length) return undefined;
     const operand = /[\w.\]"]/.test(last) && !awkBeforeOperand.test(before);
     if (operand) {
       code += c;
