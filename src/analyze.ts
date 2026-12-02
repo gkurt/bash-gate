@@ -1087,34 +1087,54 @@ class Walker {
     const files = this.files;
     if (!files || call.cwd === undefined) return;
     let family: Set<string> | undefined;
+    let hooks: string[] | undefined;
     for (const arg of writes) {
       if (arg.kind !== 'static') continue;
       const path = this.openedPath(call.cwd, arg.value, call.home) ?? resolvePath(call.cwd, arg.value, call.home);
       if (path === undefined || !path.startsWith('/') || /(^|\/)\.git(\/|$)|^\/(dev|proc|sys)(\/|$)/.test(path)) continue;
       const found = (what: string) =>
         this.finding(ctx, 'exec-config', `\`${arg.value}\` is ${what}, where git reads config and hooks`, call.span);
+      // Git reads what's really there: the path as written, and where its symlinks lead.
+      const real = files.physical(path);
+      const paths = typeof real === 'string' && real !== path ? [path, real] : [path];
       family ??= this.gitConfigFamily(call.cwd, call);
-      if (family.has(path)) {
+      if (paths.some((each) => family!.has(each))) {
         found("a file the repository's config includes");
         continue;
       }
-      const hooks = files.physical(`${call.cwd === '/' ? '' : call.cwd}/.git/hooks`);
-      if (typeof hooks === 'string' && !hooks.endsWith('/.git/hooks') && path.startsWith(`${hooks}/`)) {
-        found('in the directory `.git/hooks` links to');
+      hooks ??= this.gitDirectories(call.cwd, call).flatMap((dir) => {
+        const linked = files.physical(`${dir}/hooks`);
+        const home = files.physical(dir);
+        return typeof linked === 'string' && linked !== `${home === '/' ? '' : home}/hooks` ? [linked] : [];
+      });
+      if (hooks.some((dir) => paths.some((each) => each === dir || each.startsWith(`${dir}/`)))) {
+        found("in the directory a git directory's `hooks` links to");
         continue;
       }
-      let dir = path;
-      for (let depth = 0; depth < 6; depth++) {
-        dir = dir.slice(0, dir.lastIndexOf('/'));
-        if (dir === '') break;
-        const head = files.readFile(`${dir}/HEAD`);
-        if (head === null) continue;
-        if (head === undefined) this.finding(ctx, 'unknown-file', `Whether \`${dir}\` is a git directory isn't known`, call.span);
-        else if (/^(ref: |[0-9a-f]{40})/.test(head)) found(`in the git directory \`${dir}\``);
-        else continue;
-        break;
+      if (paths.some((each) => this.inGitDirectory(each, found, ctx, call))) continue;
+    }
+  }
+
+  /** Whether a directory above `path` holds a `HEAD` git takes, or may: a finding either way. */
+  inGitDirectory(path: string, found: (what: string) => void, ctx: Context, call: Call): boolean {
+    const files = this.files!;
+    let dir = path;
+    for (let depth = 0; depth < 6; depth++) {
+      dir = dir.slice(0, dir.lastIndexOf('/'));
+      if (dir === '') return false;
+      const head = files.readFile(`${dir}/HEAD`);
+      // A `HEAD` that is a symlink to a branch not there yet, or packed, has no text and no real path.
+      const dangling = head === null && files.links && files.realpath(`${dir}/HEAD`) === undefined;
+      if (head === undefined || dangling) {
+        this.finding(ctx, 'unknown-file', `Whether \`${dir}\` is a git directory isn't known`, call.span);
+        return true;
+      }
+      if (head !== null && /^(ref:\s*refs\/|[0-9a-fA-F]{40})/.test(head)) {
+        found(`in the git directory \`${dir}\``);
+        return true;
       }
     }
+    return false;
   }
 
   /**
@@ -4273,21 +4293,47 @@ class Walker {
       ...(call.home === undefined ? [] : [`${call.home}/.gitconfig`]),
       ...(configHome(call) === undefined ? [] : [`${configHome(call)}/git/config`]),
     ];
-    const dotGit = `${cwd === '/' ? '' : cwd}/.git`;
-    for (const path of [`${dotGit}/config`, ...home]) add(path, 0);
-    // A `.git` file names the directory, and `commondir` in it the one whose config git reads too.
-    const pointer = files.readFile(dotGit);
-    const named = typeof pointer === 'string' ? /^gitdir: *(.+?)\s*$/.exec(pointer)?.[1] : undefined;
-    const gitDir = named === undefined ? undefined : this.openedPath(cwd, named, call.home);
-    if (gitDir !== undefined) {
-      const shared = files.readFile(`${gitDir}/commondir`);
-      const common = typeof shared === 'string' ? this.openedPath(gitDir, shared.trim(), call.home) : undefined;
-      for (const dir of [gitDir, ...(common === undefined ? [] : [common])]) {
-        add(`${dir}/config`, 0);
-        add(`${dir}/config.worktree`, 0);
-      }
+    for (const path of home) add(path, 0);
+    for (const dir of this.gitDirectories(cwd, call)) {
+      add(`${dir}/config`, 0);
+      if (!dir.endsWith('/.git')) add(`${dir}/config.worktree`, 0);
     }
     return family;
+  }
+
+  /**
+   * The git directories of the repository `cwd` is in, as git finds it: `.git` in the nearest directory at or above
+   * `cwd` (as written, and where it really is) that has one, the directory a `.git` file names, and the one
+   * `commondir` names in either. `cwd`'s own `.git` always, and one whose `HEAD` isn't known along with those above.
+   */
+  gitDirectories(cwd: string, call: Call): string[] {
+    const files = this.files!;
+    const dirs = new Set<string>();
+    const take = (gitDir: string): void => {
+      dirs.add(gitDir);
+      const shared = files.readFile(`${gitDir}/commondir`);
+      const common = typeof shared === 'string' ? this.openedPath(gitDir, shared.trim(), call.home) : undefined;
+      if (common !== undefined) dirs.add(common);
+    };
+    const real = files.physical(cwd);
+    for (const start of typeof real === 'string' && real !== cwd ? [cwd, real] : [cwd]) {
+      let dir = start;
+      for (let depth = 0; depth < 32; depth++) {
+        const dotGit = `${dir === '/' ? '' : dir}/.git`;
+        const pointer = files.readFile(dotGit);
+        const named = typeof pointer === 'string' ? /^gitdir: *(.+?)\s*$/.exec(pointer)?.[1] : undefined;
+        const gitDir = named === undefined ? undefined : this.openedPath(dir, named, call.home);
+        if (gitDir !== undefined) {
+          take(gitDir);
+          break;
+        }
+        const head = files.readFile(`${dotGit}/HEAD`);
+        if (depth === 0 || head !== null) take(dotGit);
+        if (typeof head === 'string' || dir === '/') break;
+        dir = dir.slice(0, dir.lastIndexOf('/')) || '/';
+      }
+    }
+    return [...dirs];
   }
 
   /** A place the code may stop at with an expansion error (see `aborts`). */

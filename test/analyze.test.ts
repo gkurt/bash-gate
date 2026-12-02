@@ -743,6 +743,8 @@ describe('invocations', () => {
         '/repo/package.json': '/repo/package.json',
         '/repo/node_modules/.modules.yaml': '/repo/node_modules/.modules.yaml',
         '/repo/ok': null,
+        '/repo/HEAD': null,
+        '/HEAD': null,
       },
     });
     const environment = { cwd: '/repo', fs };
@@ -1621,6 +1623,65 @@ describe('a git directory by another name', () => {
     const linked = tree({ '/repo/.git/config': config, '/repo/githooks/pre-commit': '' }, { '/repo/.git/hooks': '/repo/githooks' });
     expect(decision('echo x > githooks/post-index-change', linked)).toBe('ask');
     expect(decision('echo x > hooks.txt', linked)).toBe('allow');
+  });
+
+  test('every `HEAD` git takes makes a git directory', () => {
+    for (const head of ['ref:refs/heads/main\n', 'ref:\trefs/heads/main\n', '0123456789ABCDEF0123456789ABCDEF01234567\n']) {
+      const fs = tree({ '/repo/.git': 'gitdir: store/repo.git\n', '/repo/store/repo.git/HEAD': head });
+      expect([head, decision('cp a store/repo.git/hooks/post-index-change', fs)]).toEqual([head, 'ask']);
+    }
+    // A symlink to a branch with no file: nothing to read, and no real path.
+    const plain = tree({ '/repo/.git': 'gitdir: store/repo.git\n', '/repo/store/repo.git/config': config });
+    const dangling = { ...plain, realpath: (path: string) => (path === '/repo/store/repo.git/HEAD' ? undefined : plain.realpath(path)) };
+    expect(check('cp a store/repo.git/hooks/post-index-change', recommended, { cwd: '/repo', fs: dangling }).decision).toBe('ask');
+    expect(decision('cp a store/notes.txt', plain)).toBe('allow');
+  });
+
+  describe('through symlinks, and from a directory below', () => {
+    /** A tree whose `links` are symlinks to directories, followed in every path. */
+    const linkedTree = (files: Record<string, string>, links: Record<string, string>) => {
+      const real = (path: string): string => {
+        const link = Object.keys(links).find((from) => path === from || path.startsWith(`${from}/`));
+        return link === undefined ? path : real(links[link] + path.slice(link.length));
+      };
+      const plain = tree(files);
+      return { readFile: (path: string) => plain.readFile(real(path)), realpath: (path: string) => plain.realpath(real(path)) };
+    };
+    const files = {
+      '/repo/.git/HEAD': 'ref: refs/heads/main\n',
+      '/repo/.git/config': '[include]\n\tpath = ../conf/git.cfg\n',
+      '/repo/conf/git.cfg': '',
+      '/repo/conf/hooks/pre-commit': '',
+      '/repo/notes.txt': '',
+    };
+    const links = { '/repo/.git/hooks': '/repo/conf/hooks', '/links/repo': '/repo', '/repo/gh': '/repo/conf/hooks' };
+    const fs = linkedTree(files, links);
+    const from = (cwd: string, source: string) => [cwd, source, check(source, recommended, { cwd, fs }).decision];
+
+    test('a working directory reached through a symlink', () => {
+      for (const source of ['echo x >> conf/git.cfg', 'cp a conf/hooks/post-index-change', 'cp a conf/hooks'])
+        expect(from('/links/repo', source)).toEqual(['/links/repo', source, 'ask']);
+      expect(from('/links/repo', 'echo x >> notes.txt')[2]).toBe('allow');
+    });
+
+    test('a second symlink into the hooks directory', () => {
+      expect(from('/repo', 'cp a gh/post-index-change')[2]).toBe('ask');
+    });
+
+    test('a working directory below the repository', () => {
+      for (const source of ['echo x >> git.cfg', 'cp a hooks/post-index-change'])
+        expect(from('/repo/conf', source)).toEqual(['/repo/conf', source, 'ask']);
+      expect(from('/repo/conf', 'echo x >> notes.txt')[2]).toBe('allow');
+    });
+
+    test('the hooks of a git directory a `.git` file names', () => {
+      const named = linkedTree(
+        { '/repo/.git': 'gitdir: store/repo.git\n', '/repo/store/repo.git/HEAD': 'ref: refs/heads/main\n', '/repo/ghooks/pre-commit': '' },
+        { '/repo/store/repo.git/hooks': '/repo/ghooks' },
+      );
+      expect(decision('cp a ghooks/post-index-change', named)).toBe('ask');
+      expect(decision('cp a notes.txt', named)).toBe('allow');
+    });
   });
 
   test("a filesystem that doesn't say whether a `HEAD` is there asks", () => {
