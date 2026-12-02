@@ -74,7 +74,7 @@
   },
   "dependencies": {
     "ignore": "7.0.16",
-    "unbash": "6.0.3"
+    "unbash": "6.0.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

@@ -187,7 +187,7 @@ execs kill the process, and so does any x32 system call.
 
 ## What is trusted
 
-- **[unbash](https://github.com/webpro-nl/unbash) 6.0.3 parsing like Bash 5.3.** A parser that disagrees with Bash is
+- **[unbash](https://github.com/webpro-nl/unbash) 6.0.5 parsing like Bash 5.3.** A parser that disagrees with Bash is
   the classic bypass, so S1 is tested against Bash itself, not against the parser, with scripts no generator would
   write too: mutants of the others, broken a few characters at a time. Builds of Bash disagree as well: Git Bash drops
   a carriage return from code it parses, where Bash on Linux and the parser keep it in a word, so one is a parse error.
