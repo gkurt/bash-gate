@@ -266,8 +266,8 @@ function matchCommand(pattern: string, invocation: Invocation, all: boolean): Tr
     if (unknown?.kind === 'dynamic') return 1;
     if (!unknown) return operands(subcommands.slice(k), invocation, all, matched);
     const named = alternatives.includes('*') || alternatives.includes(unknown.value);
-    // A first word git, cargo or gh doesn't know may be an alias of any command, from a config the analysis never
-    // reads, and npm's a prefix of one (`npm pub`).
+    // A first word git, cargo or gh doesn't know may be an alias of any command, from a config the analysis doesn't
+    // read (git's it follows only where every config agrees), and npm's a prefix of one (`npm pub`).
     if (!named || k < subcommands.length - 1) return aliasing.has(foldProgram(invocation.program)) && k === 0 ? 1 : 0;
   }
   return matched;

@@ -112,7 +112,9 @@ Out of scope:
   `+` or `:` push refspec) and `git fetch` and `pull` what prunes or forces local branches (`fetch.prune`,
   `remote.<name>.prune` or `--prune` with a refspec into them, a `+` refspec into them, for each remote `--multiple`
   names), as if they were on the command line, and its `tag.gpgSign` makes a tag with no message open the editor. The
-  user's and the system's git config are read only for credentials, by a command that prints config (below), never
+  user's and the system's git config are read only for credentials, by a command that prints config (below), and for
+  an alias that names a git command (`alias.st = status`: git's own commands, which an alias never replaces, are
+  those of 2.54, and a program `git-<name>` is looked for on `PATH` and in the usual `git-core` directories), never
   for what they run, nor husky's
   user files (`~/.config/husky/init.sh`, `~/.huskyrc`). Hooks husky wrote are followed to the project's own hook in
   `.husky`, only when their text is exactly what husky 7, 8 or 9 writes; under a hooks path ending in `.` or `..`, where

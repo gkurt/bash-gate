@@ -913,6 +913,47 @@ const gitHooks = new Map(
   }).flatMap(([commands, hooks]) => commands.split('|').map((command) => [command, hooks] as const)),
 );
 
+/** Git's own commands (2.54), which an alias of the same name never replaces. */
+const gitCommands = new Set(
+  'add am annotate apply archive backfill bisect blame branch bugreport bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout--worker checkout-index cherry cherry-pick citool clean clone column commit commit-graph commit-tree config count-objects credential credential-cache credential-cache--daemon credential-store cvsexportcommit cvsimport cvsserver daemon describe diagnose diff diff-files diff-index diff-pairs diff-tree difftool difftool--helper fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref for-each-repo format-patch fsck fsck-objects fsmonitor--daemon gc get-tar-commit-id grep gui gui--askpass hash-object help history hook http-backend http-fetch http-push imap-send index-pack init init-db instaweb interpret-trailers last-modified log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool mktag mktree multi-pack-index mv name-rev notes pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed pull push quiltimport range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd remote-ftp remote-ftps remote-http remote-https repack replace replay repo request-pull rerere reset restore rev-list rev-parse revert rm send-email send-pack sh-i18n--envsubst shell shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule submodule--helper subtree svn switch symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info upload-archive upload-archive--writer upload-pack var verify-commit verify-pack verify-tag version web--browse whatchanged worktree write-tree'.split(
+    ' ',
+  ),
+);
+
+/** Where git keeps its own programs, by how it's installed, and the `PATH` of a clean shell. */
+const gitExecPaths = ['/usr/lib/git-core', '/usr/libexec/git-core', '/usr/local/libexec/git-core', '/opt/homebrew/libexec/git-core'];
+const systemPath = ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'];
+
+/**
+ * An alias's value as git splits it into words: at blanks, with quotes, and a backslash before a character taken as
+ * it is outside single quotes. `undefined` for one git refuses (a quote left open, a backslash at the end).
+ */
+function splitGitAlias(value: string): string[] | undefined {
+  const words: string[] = [];
+  let word: string | undefined;
+  let quote: string | undefined;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i]!;
+    if (quote === undefined && /[ \t\n\r\v\f]/.test(c)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    } else if (quote === undefined && (c === "'" || c === '"')) {
+      quote = c;
+      word ??= '';
+    } else if (c === quote) {
+      quote = undefined;
+    } else if (c === '\\' && quote !== "'") {
+      if (++i >= value.length) return undefined;
+      word = (word ?? '') + value[i]!;
+    } else {
+      word = (word ?? '') + c;
+    }
+  }
+  if (quote !== undefined) return undefined;
+  if (word !== undefined) words.push(word);
+  return words;
+}
+
 /** The hooks a git command may run: every one, for a command `gitHooks` doesn't have (an alias, a plugin). */
 function gitHooksOf(parsed: Parsed): string[] {
   const { subcommands, unknownSubcommand: unknown } = parsed;
@@ -3807,6 +3848,14 @@ class Walker {
   run(argv: Arg[], state: State, ctx: Context, call: Call, path: string | undefined): void {
     const name = (argv[0] as Extract<Arg, { kind: 'static' }>).value;
     const program = path ? basename(path) : name;
+    // An alias for a git command (`alias.st = status`) is read as that command, an alias in it too: the words typed
+    // stay the invocation's `argv`, which is what the process is started with.
+    const typed = argv;
+    for (let depth = 0; program === 'git' && depth < 8; depth++) {
+      const expanded = this.gitAliased(argv, state, ctx, call);
+      if (!expanded) break;
+      argv = expanded;
+    }
     const args = this.withAppended(argv.slice(1), ctx, call);
     const parsed = normalize(args, specFor(program));
     rehearse(specFor(program), args, parsed);
@@ -3904,6 +3953,7 @@ class Walker {
     )
       (parsed.options['--force'] ??= []).push(true);
     const recorded = this.emit(ctx, call, program, 'external', argv, parsed, path);
+    if (recorded && argv !== typed) recorded.argv = typed;
     // Whether the project code it runs (hooks, package scripts) was walked, along with what that code writes.
     let followed = false;
     if (program === 'git') {
@@ -4157,6 +4207,84 @@ class Walker {
         true,
       );
     }
+  }
+
+  /**
+   * `argv` with the alias its first word is replaced by what the alias stands for, when every config git may read
+   * shows the same one: the system's, the user's, each repository's git may take from the working directory, what
+   * they include, and `-c`. `undefined` otherwise, and for a shell alias (`!…`), which leaves the word unknown. Git
+   * runs its own command of that name first, and then a program `git-<name>` on `PATH`: neither may be there.
+   */
+  gitAliased(argv: Arg[], state: State, ctx: Context, call: Call): Arg[] | undefined {
+    const files = this.files;
+    if (!files || call.home === undefined) return undefined;
+    const word = normalize(argv.slice(1), specFor('git')).unknownSubcommand;
+    const at = word === undefined ? -1 : argv.indexOf(word);
+    if (word?.kind !== 'static' || at < 1) return undefined;
+    // What's before it is git's own options; what's after is the command's, once it's known.
+    const parsed = normalize(argv.slice(1, at), specFor('git'));
+    if (parsed.unknownOptions.length > 0 || parsed.maybeOptions || parsed.positionals.length > 0) return undefined;
+    const name = word.value;
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(name) || gitCommands.has(name.toLowerCase())) return undefined;
+    // Options that say where the repository or git's programs are, and variables that give it config.
+    if (Object.keys(parsed.options).some((option) => !['-C', '-c', '-p', '--paginate', '-P', '--no-pager'].includes(option)))
+      return undefined;
+    if ([...state.vars.keys()].some((variable) => variable.startsWith('GIT_'))) return undefined;
+    const cwd = parsed.cwd?.kind === 'static' ? this.openedPath(call.cwd, parsed.cwd.value, call.home) : parsed.cwd ? undefined : call.cwd;
+    if (!cwd?.startsWith('/')) return undefined;
+    const untouched = (path: string) => this.changed(path, ctx, 'contents') === false && this.changed(path, ctx, 'links') === false;
+    // No program of that name where git looks: its own directory, then `PATH`.
+    const path = state.vars.get('PATH');
+    if (path !== undefined && path.kind !== 'static') return undefined;
+    const dirs = path === undefined ? systemPath : path.value.split(':');
+    for (const dir of [...gitExecPaths, ...dirs]) {
+      if (!dir.startsWith('/')) return undefined;
+      for (const suffix of ['', '.exe']) {
+        const program = `${dir === '/' ? '' : dir}/git-${name}${suffix}`;
+        const absent = files.links ? files.realpath(program) === null : files.readFile(program) === null;
+        if (!absent || !untouched(program)) return undefined;
+      }
+    }
+    const lower = name.toLowerCase();
+    const values = new Set<string>();
+    let unsure = false;
+    const visited = new Set<string>();
+    const take = (key: string, value: string, base: string | undefined, depth: number): void => {
+      const folded = key.toLowerCase();
+      if (folded === 'include.path' || (folded.startsWith('includeif.') && folded.endsWith('.path'))) {
+        const included = base === undefined && !/^[/~]/.test(value) ? undefined : this.openedPath(base, value, call.home);
+        if (included?.startsWith('/')) load(included, depth + 1);
+        else unsure = true;
+      }
+      // `[alias "name"] command = …` is one too, its name as written: here it's folded, and so may be another's.
+      if (folded === `alias.${lower}` || folded === `alias.${lower}.command`) values.add(value);
+    };
+    const load = (file: string, depth: number): void => {
+      if (visited.has(file)) return;
+      visited.add(file);
+      const text = files.readFile(file);
+      if (depth > 16 || text === undefined || !untouched(file)) unsure = true;
+      if (typeof text !== 'string') return;
+      const config = parseGitConfig(text);
+      if (config.bad) unsure = true;
+      for (const entry of config.entries) take(entry.key, entry.value, file.slice(0, file.lastIndexOf('/')) || '/', depth);
+    };
+    const home = configHome(call);
+    for (const file of ['/etc/gitconfig', ...(home === undefined ? [] : [`${home}/git/config`]), `${call.home}/.gitconfig`]) load(file, 0);
+    for (const dir of this.gitDirectories(cwd, call)) {
+      load(`${dir}/config`, 0);
+      load(`${dir}/config.worktree`, 0);
+    }
+    for (const config of parsed.configs) {
+      if (config.kind !== 'static') return undefined;
+      const equals = config.value.indexOf('=');
+      take(equals < 0 ? config.value : config.value.slice(0, equals), equals < 0 ? 'true' : config.value.slice(equals + 1), undefined, 0);
+    }
+    const [value] = values;
+    if (unsure || values.size !== 1 || value === undefined || value.startsWith('!')) return undefined;
+    const words = splitGitAlias(value);
+    if (words === undefined || words.length === 0) return undefined;
+    return [...argv.slice(0, at), ...words.map((each): Arg => ({ kind: 'static', value: each })), ...argv.slice(at + 1)];
   }
 
   /**

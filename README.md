@@ -79,6 +79,11 @@ analyze('sudo -u root rm -rf "$dir"').invocations.map((i) => [i.shape, i.via, i.
    command lines that wrappers run (`sudo`, `env`, `timeout`, `xargs`, `find -exec`, `git bisect run`…). `gh` is read
    as cobra reads it: a flag before a subcommand takes the next word unless it's a known boolean, so
    `gh -R o/r pr merge` is `pr merge`, and a first word gh doesn't know is an alias or extension (`exec:arbitrary`).
+   A first word git doesn't know is read as the git command its alias stands for (`alias.st = status`, an alias of an
+   alias too) when the filesystem shows every config git may read agrees on it: the system's, the user's, each
+   repository's it may take, what they include, and `-c`. The invocation keeps the words typed as its `argv`. It stays
+   unknown with a shell alias (`!…`), a `GIT_*` variable set, an option that moves the repository, a config the script
+   may have changed, or a program `git-<name>` that may be on `PATH`.
    The words `xargs` appends are read with the rest: `xargs env` runs them as a command, `xargs tee` writes them. A
    word that may be several, or an option, before a wrapper's command (`timeout $x`, `nice -n $x`) leaves the command
    unknown. A `sed` script is read command by command, for the commands it runs and the files it names. A package

@@ -1753,6 +1753,115 @@ describe('a git directory by another name', () => {
     });
   });
 
+  describe('a git alias for a git command', () => {
+    const repository = { '/repo/.git/HEAD': 'ref: refs/heads/main\n', '/repo/.git/objects/x': '', '/repo/.git/refs/x': '' };
+    const aliases = [
+      '[alias]',
+      'st = status --short',
+      'ST2 = status',
+      'l = log --oneline',
+      'n1 = st',
+      'l1 = l2',
+      'l2 = l1',
+      'log = push --force',
+      "q = log --format='%s x' -1",
+      'pf = push --force',
+      'rh = reset --hard',
+      'cm = commit -m',
+      'pg = -c core.pager=less log',
+      'em =',
+      "uq = log 'x",
+      'both = status',
+      '[alias "both"]',
+      'command = push',
+      '[alias "sub"]',
+      'command = status',
+      '[include]',
+      'path = more.cfg',
+      '',
+    ].join('\n');
+    const fs = tree({ ...repository, '/repo/.git/config': aliases, '/repo/.git/more.cfg': '[alias]\n\tinc = status\n' });
+    const env = { cwd: '/repo', fs, env: { HOME: '/h' } };
+    const decided = (sources: string[], files = fs) =>
+      sources.map((source) => [source, check(source, recommended, { ...env, fs: files }).decision]);
+    const all = (sources: string[], verdict: string) => sources.map((source) => [source, verdict]);
+
+    test('is read as the command it stands for, with the words typed as its argv', () => {
+      const [invocation] = analyze('git st -- a.txt', env).invocations;
+      expect(invocation!.subcommands).toEqual(['status']);
+      expect(invocation!.unknownSubcommand).toBeUndefined();
+      expect(invocation!.argv.map((arg) => (arg.kind === 'static' ? arg.value : '?'))).toEqual(['git', 'st', '--', 'a.txt']);
+      const allows = [
+        'git st',
+        'git ST',
+        'git st2',
+        'git l -5',
+        'git n1',
+        'git q',
+        'git sub',
+        'git inc',
+        'git --no-pager l',
+        'git -C /repo st',
+        'git -c alias.zz=status zz',
+        'x=st; git $x',
+        'git cm msg',
+        // Git's own command, whatever an alias of its name says.
+        'git log',
+      ];
+      expect(decided(allows)).toEqual(all(allows, 'allow'));
+      expect(decided(['git pf', 'git rh'])).toEqual([
+        ['git pf', check('git push --force', recommended, env).decision],
+        ['git rh', check('git reset --hard', recommended, env).decision],
+      ]);
+      expect(check('git pf', recommended, env).decision).not.toBe('allow');
+    });
+
+    test('is left unknown where git may read another, or none', () => {
+      const asks = [
+        'git nope',
+        'git l1',
+        'git em',
+        'git uq',
+        'git both',
+        'git pg',
+        'git -c alias.st=push st',
+        'git -c "alias.st=$x" st',
+        'git -c include.path=/tmp/x.cfg st',
+        'git --git-dir=/x st',
+        'git -C "$d" st',
+        'GIT_CONFIG_COUNT=1 git st',
+        'export GIT_DIR=/x; git st',
+        'env GIT_CONFIG_GLOBAL=/tmp/x git st',
+        'PATH=/tmp/bin:$PATH git st',
+        'git config alias.st "!touch x"; git st',
+        'echo "[alias] st = push" >> .git/config; git st',
+        'cd /; git st',
+      ];
+      expect(decided(asks)).toEqual(all(asks, 'ask'));
+    });
+
+    test("by every config git reads: the user's, an include git may take, and a program of that name", () => {
+      const local = (text: string) => ({ ...repository, '/repo/.git/config': text });
+      const user = tree({ ...local('[core]\n\tbare = false\n'), '/h/.gitconfig': '[alias]\n\tst = status\n' });
+      expect(decided(['git st'], user)).toEqual([['git st', 'allow']]);
+      const differ = tree({ ...local('[alias]\n\tst = push --force\n'), '/h/.gitconfig': '[alias]\n\tst = status\n' });
+      const maybe = tree({
+        ...local('[alias]\n\tst = status\n[includeIf "onbranch:x"]\n\tpath = c.cfg\n'),
+        '/repo/.git/c.cfg': '[alias]\n\tst = push\n',
+      });
+      const program = tree({ ...local('[alias]\n\tst = status\n'), '/usr/bin/git-st': '#!/bin/sh\n' });
+      const shell = tree(local('[alias]\n\tst = !echo x\n'));
+      const unread = {
+        ...tree(local('[alias]\n\tst = status\n')),
+        readFile: (path: string) => (path === '/h/.gitconfig' ? undefined : null),
+      };
+      for (const files of [differ, maybe, program, shell]) expect(decided(['git st'], files)).toEqual([['git st', 'ask']]);
+      expect(check('git st', recommended, { ...env, fs: unread }).decision).toBe('ask');
+      // With no filesystem, no config is read.
+      expect(check('git st', recommended, { cwd: '/repo', env: { HOME: '/h' } }).decision).toBe('ask');
+    });
+  });
+
   test("a filesystem that doesn't say whether a `HEAD` is there asks", () => {
     const fs = { readFile: (path: string) => (path.endsWith('/HEAD') ? undefined : null), realpath: (path: string) => path };
     expect(check('echo x > out.txt', recommended, { cwd: '/repo', fs }).decision).toBe('ask');
