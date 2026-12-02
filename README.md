@@ -495,8 +495,9 @@ bun run checks   # tsc, then bun test
   edited: only `fs` shows git reading it. With `fs`, a write is also an `exec-config` finding when it lands in a git
   directory under another name (the one a `.git` file names, a worktree's, a bare repository: a directory above the
   file that holds a `HEAD`), in a file the repository's config includes, or in the directory a git directory's `hooks`
-  links to. The repository is the one git finds from the working directory up, and a write is judged by where it
-  really lands, through symlinks (`realpath`). A filesystem that doesn't say whether a `HEAD` is there is an
+  links to. The repository is the one git finds from the working directory up (past a `.git` git
+  rejects, a bare repository included, with its submodules' directories when listings are given), and a write is
+  judged by where it really lands, through symlinks (`realpath`). A filesystem that doesn't say whether a `HEAD` is there is an
   `unknown-file` finding. `make` is `exec:project` and Makefiles aren't parsed. Package scripts are
   read from the package.json where the command runs, with the words after the script's name appended, and the
   scripts `npm pack` and `npm version` run are walked too, with the commit `npm version` makes (its hooks run): a workspace's (`--filter`, `-r`, `-w`) aren't followed, nor

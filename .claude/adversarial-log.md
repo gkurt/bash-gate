@@ -2218,3 +2218,19 @@ Confirmed and fixed:
 Agreeing in sed: brackets with the delimiter, labels and `#`, `y` with an escaped delimiter, the address forms. In gawk: every other reserved word in a namespace is refused; `\r` and backslash-CRLF ask.
 Not tried: busybox awk, onetrue awk, busybox sed (none installed).
 Costs: none in some seventy idioms beyond round 147's (`($2) / 2` and `i++ / 2` with a `|` or `>` in a string). `print length`, `length > 80`, `length($0) / 2` are allow.
+
+## Round 152: round 148's `gitDirectories`, against git 2.54 (thirteenth loop), 2026-12-02, see commit
+The reviewer (Opus) built fixtures (`r152/setup152.sh`) and ran each allow for real with a fake token. 4 new tests in `test/analyze.test.ts`. `gitProject` reads these layouts as git does or asks; the write check and the read side didn't.
+Confirmed and fixed:
+- `gitdir: ~/r.git` in a `.git` file: `openedPath` expanded the tilde, git doesn't. `>> inc.cfg` (included by `~/r.git/config`) and a hook through its `hooks` link → allow, and git ran both.
+- Blanks: `gitdir: store/r.git ` and `gitdir:  r2.git` name directories with the blank in them; the pattern trimmed. → A pointer is taken as written, less its line break, and trimmed too, to be sure.
+- A `.git` holding only a `HEAD`: git passes it and takes the repository above; the walk stopped there. → It stops only at one git takes for certain (`HEAD`, `objects`, `refs`), taking each on the way.
+- A bare repository as the working directory, its config including a file seven levels down. → A directory holding a `HEAD` on the way up is a git directory.
+- 34 levels below the root: the 32-level cap gave up silently. → No cap.
+- A submodule's git directory, read by `git status` in the superproject. → `modules/…` of each git directory, by the listings.
+- `include.path=../a$b.cfg`, skipped for its `$`. → Resolved as written.
+- Read side, by the same misses: `cat tok.cfg`, `grep`, `rg url`, `cat *.cfg` printed the token in the tilde and passed-`.git` fixtures, and `cat config` in a bare one. From a working directory that is a symlink to the root, `cat *.cfg` and `rg url .` did: the family held only real paths. → Each family member also by its name under the working directory as written.
+- `cat "$PWD/.git/config"`, `cat "$(git rev-parse --show-toplevel)/.git/config"` → allow. → A name whose start is only known at run time is held when a config of the family ends as it does and holds a credential.
+Not fixed: from a working directory that is a symlink to a subdirectory (`links/ordsub` → `ord/sub`), `cat ~+/../tok.cfg`, `cat "$PWD/../tok.cfg"` and `cat ../*.cfg` are allow and print the token: `..` is folded by the text there, and the kernel goes up from the link's target. `cat ../tok.cfg` asks.
+Agreeing: forty spellings of a write into an ordinary repository's include or linked hooks; `gitProject` on hooks through links, `core.fsmonitor`, aliases, `core.pager`, `diff.external` from the root, a subdirectory and through links.
+Costs: none: `echo x > notes.txt`, `mkdir -p build && cp file.txt build/`, `git status`, `git add -A`, `git commit -m x`, `git log --oneline`, `git diff` give the same verdicts before and after in every fixture (compared on a copy from before the fix).

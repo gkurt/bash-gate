@@ -1684,6 +1684,75 @@ describe('a git directory by another name', () => {
     });
   });
 
+  describe('the git directory, found as git finds it', () => {
+    const head = 'ref: refs/heads/main\n';
+    const including = (path: string) => `[include]\n\tpath = ${path}\n`;
+    const from = (cwd: string, source: string, fs: object) => check(source, recommended, { cwd, fs }).decision;
+
+    test('a `.git` file is read as written: no tilde, no blanks trimmed', () => {
+      const tilde = tree({
+        '/repo/.git': 'gitdir: ~/r.git\n',
+        '/repo/~/r.git/HEAD': head,
+        '/repo/~/r.git/config': including('../../inc.cfg'),
+      });
+      expect(decision('echo x >> inc.cfg', tilde)).toBe('ask');
+      const spaced = tree({
+        '/repo/.git': 'gitdir: store/r.git \n',
+        '/repo/store/r.git /HEAD': head,
+        '/repo/store/r.git /config': including('../../inc.cfg'),
+      });
+      expect(decision('echo x >> inc.cfg', spaced)).toBe('ask');
+      expect(decision('echo x >> other.cfg', spaced)).toBe('allow');
+    });
+
+    test('a `.git` git rejects is passed, and a bare repository is one', () => {
+      const outer = tree({
+        '/repo/.git/HEAD': head,
+        '/repo/.git/objects/pack/x': '',
+        '/repo/.git/refs/heads/main': '',
+        '/repo/.git/config': including('../inner/x.cfg'),
+        '/repo/inner/.git/HEAD': head,
+        '/repo/inner/notes.txt': '',
+      });
+      expect(from('/repo/inner', 'echo x >> x.cfg', outer)).toBe('ask');
+      expect(from('/repo/inner', 'echo x >> notes.txt', outer)).toBe('allow');
+      const bare = tree({ '/repo/HEAD': head, '/repo/config': including('a/b/c/d/e/f/g/inc.cfg') });
+      expect(decision('echo x >> a/b/c/d/e/f/g/inc.cfg', bare)).toBe('ask');
+    });
+
+    test("a submodule's git directory, and an include with a `$` in its name", () => {
+      const files = {
+        '/repo/.git/HEAD': head,
+        '/repo/.git/modules/libs/mod/HEAD': head,
+        '/repo/.git/modules/libs/mod/config': including('../../../../sinc.cfg'),
+        '/repo/notes.txt': '',
+      };
+      const plain = tree(files);
+      const listed = {
+        ...plain,
+        readdir: (path: string) => {
+          const names = Object.keys(files).filter((each) => each.startsWith(`${path}/`));
+          return names.length === 0 ? null : [...new Set(names.map((each) => each.slice(path.length + 1).split('/')[0]!))];
+        },
+      };
+      expect(from('/repo', 'echo x >> sinc.cfg', listed)).toBe('ask');
+      expect(from('/repo', 'echo x >> notes.txt', listed)).toBe('allow');
+      const dollar = tree({ '/repo/.git/HEAD': head, '/repo/.git/config': including('../a$b.cfg') });
+      expect(decision("echo x >> 'a$b.cfg'", dollar)).toBe('ask');
+    });
+
+    test('a config named from a directory only known at run time', () => {
+      const fs = tree({
+        '/repo/.git/HEAD': head,
+        '/repo/.git/config': '[remote "origin"]\n\turl = https://ci:abcdef0123456789@example.invalid/r.git\n',
+      });
+      for (const source of ['cat "$(git rev-parse --show-toplevel)/.git/config"', 'cat "$PWD/.git/config"'])
+        expect([source, decision(source, fs)]).toEqual([source, 'ask']);
+      const clean = tree({ '/repo/.git/HEAD': head, '/repo/.git/config': config });
+      expect(decision('cat "$PWD/.git/config"', clean)).toBe('allow');
+    });
+  });
+
   test("a filesystem that doesn't say whether a `HEAD` is there asks", () => {
     const fs = { readFile: (path: string) => (path.endsWith('/HEAD') ? undefined : null), realpath: (path: string) => path };
     expect(check('echo x > out.txt', recommended, { cwd: '/repo', fs }).decision).toBe('ask');
