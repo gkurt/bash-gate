@@ -2288,3 +2288,28 @@ Costs: an alias glued to a redirection inside another alias's text (`alias l='ls
 
 ## Run Y: the generated tests and sweeps at nightly counts, on unbash 6.0.5 with fix 158, 2026-12-02
 `BASH_RUNS=4000 MUTATION_RUNS=5000 WRAPPED_RUNS=4000 TRACE_RUNS=2000 PROPERTY_RUNS=20000 METAMORPHIC_RUNS=20000`: 3154 pass, 0 fail (596 s). Sweeps: aliases 30000 (seed 19472), words 50000 (seed 18085), state 10000 (seed 3490): 0 mismatches, 0 uncovered; two alias cases predicted more than ran. The run before the fix, on 6.0.5 alone: 3149 pass, 1 fail (fix 158's case); sweeps clean (seeds 22295, 1951, 20201).
+
+## Fix 159: aliases as Bash 5.3 reads them, 2026-12-02, see commit
+No reviewer: CI on main failed 7 tests after the push for 0.5.3. Its runner (`ubuntu-latest`) is now Ubuntu 26.04 with Bash 5.3.9; every check until now ran on Bash 5.2.21 in WSL. Decided by the user ("Fix Bash 5.3 first"). Bash 5.3 here is Docker's `bash:5.3` (5.3.20) for probes (`unbash/cmp.sh`, `cases10.txt`, `cases11.txt`: each case in both, diffed) and `ubuntu:26.04` with gcc and python added (`~/in53.sh DIR COMMAND`: a copy of `~/DIR`, no network, ptrace allowed) for the tests and sweeps.
+Confirmed, wrong allows on 5.3 that 5.2 doesn't have (and the other way round):
+- `alias ls=cat v=q q=e e='env '`, `v ls z`: 5.3 runs `env cat z`, 5.2 `env ls z`. 5.3 looks the next word up when any text it has just finished ends in a blank; 5.2 by the last one finished. So also the middle of three, `q='x e'` with `e='hi '`, `e m ls` with `m=n n='hi '`, and `b='i a'` with `a=i i='echo '` (5.3: `echo echo` and the next word looked up; 5.2: `echo i`).
+- `e &>f`, `e &> f`, `e &>>f` after `e='echo '`: 5.2 looks `f` up, 5.3 doesn't.
+- `e | \echo ls`, and the same with `;`, `&&`, `&`, `{`: 5.2 looks `ls` up after the quoted command, 5.3 stops at the operator. Found by the alias sweep on 5.3 (seed 8649, 4 mismatches). An operator in the alias's own text before its last blank (`e='echo ; '`) is followed by a lookup in both.
+- The same in both: the extra space at a text's end and when an alias counts as being read (a first try without it for 5.3: 2 mismatches on seed 21101), a quoted word, a redirection's target after `<` and `>`, a reserved word, an assignment, a line break, fix 158's redirection read first.
+Fixed: `readAlias` reads the text as 5.2 and as 5.3 (`readAliasAs`); where the command they read differs, both are walked as branches, so a verdict is allow only when both are and deny when one is. No finding for it. Where 5.3 alone still looks a word up past the command, the finding 5.2's reading gets.
+- `bash-gate/trace`: `env -i ls` and `command -p ls` were refused in Ubuntu 26.04, where `/usr/bin/ls` is a link to uutils' and the file `/bin/ls` leads to isn't in a `PATH` directory. The file is now compared with what the name leads to in each `PATH` directory. Not a wrong allow.
+CI now runs on `ubuntu-24.04` and `ubuntu-26.04`. 3 new cases in `test/escapes.test.ts`; the scripts that failed in CI were in `test/scripts.ts` already.
+Costs: `alias i='echo ' a=i b='i a' t='; rm -rf /'`, `b t` from allow to deny (5.3 runs it). A chain whose inner text ends in a blank, before a word that is an alias, is judged by both commands. No everyday verdict moved.
+
+## Fix 160: declare with a subscript in a word only known at run time, 2026-12-02, see commit
+No reviewer: found by the mutated scripts at nightly counts on Bash 5.2 (run Z; seed 2072854418), nothing to do with aliases. Run in Bash 5.2 and 5.3 (`unbash/cases12.txt`, `cases13.txt`): the same in both.
+Confirmed and fixed:
+- `declare "v1["${y:-'$(ls heredoc)'}"v2]"=1` ran `ls heredoc` with no finding that says code is unseen: the subscript was checked only in a word known whole. A subscript that goes on into what's only known at run time is now `dynamic-script`. Also `local` and `typeset`; `readonly` and `export` refuse the name but expand it first.
+- `x=$(cat f); declare "a[\$(ls)]=$x"`: the subscript is whole in the word's known start and is now walked (`ls` predicted).
+Both asked before, for the word only known at run time, so no wrong allow under `recommended`: S1's coverage was what broke. 2 new cases in `test/escapes.test.ts`, 1 script in `test/scripts.ts`.
+Costs: none.
+
+## Run Z: the generated tests and sweeps at nightly counts on Bash 5.3 and 5.2, with fix 159, 2026-12-02
+Bash 5.3.9 (Ubuntu 26.04 in Docker): 3155 pass, 2 fail (616 s), both the two `sudo` trace scripts, for a container with no `sudo`. Sweeps: aliases 30000 (seed 8569), words 50000 (seed 18956), state 10000 (seed 7041): 0 mismatches, 0 uncovered. Aliases 60000 more on each of seeds 8649, 21101 and 6404: 0 mismatches.
+Bash 5.2.21 (WSL): 3156 pass, 1 fail (616 s): fix 160's case. Sweeps: aliases 30000 (seed 10967), words 50000 (seed 31148), state 10000 (seed 6303), and aliases 60000 (seed 21101): 0 mismatches, 0 uncovered.
+After fix 160, at the usual counts: 3161 pass on 5.2; 3159 pass on 5.3 and the same 2.
